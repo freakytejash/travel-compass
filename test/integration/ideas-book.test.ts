@@ -206,3 +206,18 @@ test('a search left "running" by a redeploy is marked interrupted instead of spi
   assert.equal((await c.get(`/api/searches/${fresh.body.searchId}`)).body.status, 'running');
   await h.worker.drain();
 });
+
+test('a combined multi-airport search with "Empty results" falls back to single airports, without failing', async () => {
+  sim.emptyMulti = true;
+  try {
+    const t = await c.post('/api/trips', { title: 'Fallback', origin: BRUSSELS, adults: 1, startDate: '2027-03-27', endDate: '2027-03-29',
+      stops: [{ place: { name: 'Lisbon', kind: 'city', lat: 38.7223, lng: -9.1393, countryCode: 'PT', timeZone: 'Europe/Lisbon', iata: 'LIS', airports: [{ iata: 'LIS', name: 'Humberto Delgado Airport', lat: 38.774, lng: -9.134 }], source: 'photon' }, arriveDate: '2027-03-27', departDate: '2027-03-29' }] });
+    assert.equal(t.status, 200, JSON.stringify(t.body));
+    const s = await c.post(`/api/trips/${t.body.id}/searches`, { kind: 'flight' });
+    await h.worker.drain();
+    const r = (await c.get(`/api/searches/${s.body.searchId}`)).body;
+    assert.equal(r.status, 'complete', r.error);
+    assert.ok(r.offers.length > 0);
+    assert.ok(r.result.notes.some((n: string) => /searched one by one/.test(n)));
+  } finally { sim.emptyMulti = false; }
+});

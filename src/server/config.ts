@@ -68,7 +68,7 @@ export function loadConfig() {
       // Trip ideas: each priced date window is one Google Travel Explore search.
       ideaWindows: num('IDEA_WINDOWS', 3),
       nearbyAirportKm: num('NEARBY_AIRPORT_KM', 150),
-      maxOriginAirports: num('MAX_ORIGIN_AIRPORTS', 6),
+      maxOriginAirports: num('MAX_ORIGIN_AIRPORTS', 4),
       providerConcurrency: num('PROVIDER_CONCURRENCY', 4),
       apiRatePerMinute: num('API_RATE_PER_MINUTE', 120),
       authRatePerMinute: num('AUTH_RATE_PER_MINUTE', 10),

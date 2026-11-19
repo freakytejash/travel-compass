@@ -65,7 +65,7 @@ export class SerpApiFlights implements FlightProvider {
     await this.quota('serpapi');
     const qs = new URLSearchParams({ engine: 'google_flights', hl: 'en', gl: this.gl, ...params, api_key: this.key });
     const r = await requestJson<any>(`${BASE}?${qs}`, { provider: 'serpapi', operation: op, timeoutMs: 60000, retries: 1, userId });
-    if (r.error && !/hasn't returned any results/i.test(r.error)) throw new ProviderError('serpapi', String(r.error).slice(0, 200), 200, false);
+    if (r.error && !/hasn't returned any results|empty results/i.test(r.error)) throw new ProviderError('serpapi', String(r.error).slice(0, 200), 200, false);
     return r;
   }
 
@@ -185,7 +185,7 @@ export class SerpApiHotels implements StayProvider {
     await this.quota('serpapi');
     const qs = new URLSearchParams({ engine: 'google_hotels', q: `${req.placeName ?? `${req.lat},${req.lng}`} hotels`, check_in_date: req.checkIn, check_out_date: req.checkOut, adults: String(req.adults), currency: req.currency, hl: 'en', gl: this.gl, api_key: this.key });
     const r = await requestJson<any>(`${BASE}?${qs}`, { provider: 'serpapi', operation: 'hotels.search', timeoutMs: 60000, retries: 1, userId: req.userId });
-    if (r.error && !/hasn't returned any results/i.test(r.error)) throw new ProviderError('serpapi', String(r.error).slice(0, 200), 200, false);
+    if (r.error && !/hasn't returned any results|empty results/i.test(r.error)) throw new ProviderError('serpapi', String(r.error).slice(0, 200), 200, false);
     return normaliseSerpHotels(r, req, new Date().toISOString());
   }
 
@@ -252,7 +252,7 @@ export class SerpApiExplore {
     const qs = new URLSearchParams({ engine: 'google_travel_explore', departure_id: req.departureIds.join(','), outbound_date: req.outboundDate, return_date: req.returnDate, type: '1', currency: req.currency, adults: String(req.adults), hl: 'en', gl: this.gl, api_key: this.key });
     if (req.maxPrice) qs.set('max_price', String(Math.round(req.maxPrice)));
     const r = await requestJson<any>(`${BASE}?${qs}`, { provider: 'serpapi', operation: 'travel_explore', timeoutMs: 60000, retries: 1, userId: req.userId });
-    if (r.error && !/hasn't returned any results/i.test(r.error)) throw new ProviderError('serpapi', String(r.error).slice(0, 200), 200, false);
+    if (r.error && !/hasn't returned any results|empty results/i.test(r.error)) throw new ProviderError('serpapi', String(r.error).slice(0, 200), 200, false);
     return { destinations: normaliseExplore(r), searchUrl: typeof r.search_metadata?.google_travel_explore_url === 'string' ? r.search_metadata.google_travel_explore_url : null };
   }
 }

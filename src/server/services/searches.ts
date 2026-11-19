@@ -149,8 +149,18 @@ async function searchFlightsAcross(ctx: AppContext, userId: string, origins: str
   }));
   const offers: FlightOffer[] = []; const failed: string[] = []; let lastErr: Error | null = null;
   results.forEach((r, i) => { if (r.ok) offers.push(...r.value.offers); else { failed.push(groups[i]); lastErr = r.error; } });
+  // Google sometimes returns nothing for a combined multi-airport search even when single airports have flights:
+  // retry the first few airports (home airport first, then closest) one at a time.
+  let fallback = false;
+  if (!offers.length && groups.length === 1 && origins.length > 1) {
+    fallback = true; lastErr = null;
+    const single = await mapLimit(origins.slice(0, 3), ctx.cfg.limits.providerConcurrency, (o) => ctx.providers.flights.searchOffers({
+      slices: [{ origin: o, destination: dest, departureDate: out }, { origin: back, destination: o, departureDate: inb }], adults, currency, userId,
+    }));
+    single.forEach((r, i) => { if (r.ok) offers.push(...r.value.offers); else { failed.push(origins[i]); lastErr = r.error; } });
+  }
   if (!offers.length && lastErr) throw lastErr;
-  return { offers, failed };
+  return { offers, failed, fallback };
 }
 
 /** Explains which airport won and how far the others are. */
@@ -178,7 +188,8 @@ export async function runFlightSearch(ctx: AppContext, searchId: string, userId:
   const origins = airports.map((a) => a.iata);
   const dest = airportOf(stops[0].place); const back = airportOf(stops[stops.length - 1].place);
   if (!origins.length || !dest || !back) return finish(ctx.db, searchId, 'failed', null, 'An airport could not be determined for the origin or destination. Choose a city with an airport or a specific airport.');
-  const { offers, failed } = await searchFlightsAcross(ctx, userId, origins, dest, back, trip.startDate!, trip.endDate!, trip.adults, trip.currency);
+  const { offers, failed, fallback } = await searchFlightsAcross(ctx, userId, origins, dest, back, trip.startDate!, trip.endDate!, trip.adults, trip.currency);
+  if (!offers.length) return finish(ctx.db, searchId, 'failed', { airports }, `Google Flights has no flights from ${origins.join(', ')} to ${dest} for ${trip.startDate} → ${trip.endDate}. Try the Flexible dates tab, other dates, or a bigger destination airport.`);
   const { rc, notes } = await rankContext(ctx, trip, stops, profile, airports);
   const complete = offers.filter((o) => !o.incomplete);
   const ranked = rankFlights(complete.length ? complete : offers, rc, ctx.now());
@@ -186,6 +197,7 @@ export async function runFlightSearch(ctx: AppContext, searchId: string, userId:
   if (offers.some((o) => o.provider === 'serpapi')) notes.push('Prices come from Google Flights at search time. Baggage and fare rules are not reported by this source — check them with the seller before paying.');
   const choice = airportChoiceNote(airports, ranked.recommended?.offer, rc);
   if (choice) notes.unshift(choice);
+  if (fallback) notes.push('The combined search of all nearby airports returned nothing, so the closest airports were searched one by one.');
   if (failed.length && !ctx.providers.flights.multiAirport) notes.push(`Searches from ${failed.join(', ')} failed; results cover ${origins.filter((o) => !failed.includes(o)).join(', ')} only.`);
   if (stops.length > 1) notes.push('Travel between your destinations is not included in these fares.');
   const roleOf = new Map<FlightOffer, string>();

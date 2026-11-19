@@ -3,7 +3,7 @@
 import type { Airport } from '../../src/server/integrations/freegeo.ts';
 import type { Place } from '../../src/shared/types.ts';
 
-export const sim = { serpStatus: 200 };
+export const sim = { serpStatus: 200, emptyMulti: false };
 export const AIRPORTS: Airport[] = [
   { iata: 'BRU', name: 'Brussels Airport', city: 'Brussels', country: 'BE', lat: 50.901, lng: 4.484, size: 'large' },
   { iata: 'CRL', name: 'Brussels South Charleroi Airport', city: 'Charleroi', country: 'BE', lat: 50.459, lng: 4.453, size: 'medium' },
@@ -56,6 +56,7 @@ export function net(): typeof fetch {
         { name: 'Hotel Baixa', type: 'hotel', link: 'https://baixa.example', gps_coordinates: { latitude: 38.711, longitude: -9.137 }, total_rate: { extracted_lowest: 210 }, overall_rating: 4.7, extracted_hotel_class: 4, property_token: 'h2', amenities: ['Free cancellation'] },
       ] });
       if (engine === 'google_flights') {
+        if (sim.emptyMulti && (q.get('departure_id') ?? '').includes(',')) return j({ error: `Google Flights hasn't returned any results for this query. Empty results for departure_id: "${q.get('departure_id')}".` });
         const tok = q.get('departure_token');
         if (tok) return j({ best_flights: [{ flights: [tok === 'crl' ? seg('LIS', 'CRL', '2027-03-29 18:00', '2027-03-29 21:45', 'FR 7311', 'Ryanair', 165) : seg('LIS', 'BRU', '2027-03-29 17:00', '2027-03-29 20:45', 'TP 1209', 'TAP', 165)], total_duration: 165, price: tok === 'crl' ? 89 : 260, booking_token: `b_${tok}` }] });
         return j({ search_metadata: { id: 'f1', google_flights_url: 'https://www.google.com/travel/flights?tfs=lis' },
