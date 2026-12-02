@@ -174,7 +174,7 @@ export async function buildDailyParams(ctx: AppContext, userId: string, tripId: 
   const w = rows[0].weather;
   const items = rows.filter((x) => x.kind && !['transfer', 'break'].includes(x.kind)).map((x) => `${String(x.start_local).slice(11, 16)} ${x.title}`).join(' · ');
   const weather = w ? `${w.kind === 'forecast' ? 'Forecast' : 'Typical'} ${w.tempMinC ?? '?'}–${w.tempMaxC ?? '?'}°C, ${w.precipitationProbability ?? '?'}% rain` : 'unavailable';
-  const note = rows[0].status === 'complete' ? 'All venues verified from current sources.' : `Incomplete: ${(rows[0].missing ?? []).slice(0, 2).join('; ')}`;
+  const note = rows[0].status === 'complete' ? 'Plan complete. Check current opening hours, availability and vegetarian dishes before visiting.' : `Incomplete: ${(rows[0].missing ?? []).slice(0, 2).join('; ')}`;
   return [user?.display_name || 'traveller', date, rows[0].place?.name ?? '', oneLine(items || '—', 900), oneLine(weather), oneLine(note)];
 }
 

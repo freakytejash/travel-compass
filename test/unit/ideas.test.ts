@@ -5,6 +5,7 @@ import { leaveDaysNeeded, pickWindowsToPrice, scoreIdeas, travelWindows } from '
 import { normaliseExplore } from '../../src/server/integrations/serpapi.ts';
 import { carLinks, flightLinks, stayLinks, transportLink } from '../../src/server/services/bookAll.ts';
 import { BrevoMailer, chooseMailer, emailHtml, parseFrom, ResendMailer } from '../../src/server/integrations/messaging.ts';
+import { NagerHolidays } from '../../src/server/integrations/holidays.ts';
 import { setFetch } from '../../src/server/integrations/http.ts';
 
 const BE_2027 = [
@@ -108,4 +109,20 @@ test('Brevo sends real email from a verified sender; provider chosen by configur
   assert.ok(chooseMailer({ resendKey: 'r', from: 'a@b.c', devLog: false }) instanceof ResendMailer);
   assert.equal(chooseMailer({ from: 'a@b.c', devLog: false }).configured(), false, 'no provider and no log-only → not configured, so sign-up refuses instead of silently dropping mail');
   assert.ok(!emailHtml('<script>x</script> https://a.example/?q=1&b=2').includes('<script>'), 'email HTML is escaped');
+});
+
+
+test('holiday adapter excludes bank-only and school-only dates from leave-day calculations', async () => {
+  setFetch(async () => new Response(JSON.stringify([
+    { date: '2026-12-25', name: 'Christmas Day', global: true, types: ['Public'] },
+    { date: '2026-12-26', name: "St. Stephen's Day", global: true, types: ['Bank'] },
+    { date: '2026-12-28', name: 'School holiday', global: true, types: ['School'] },
+    { date: '2026-12-29', name: 'Mixed public holiday', global: true, types: ['Bank', 'Public'] },
+  ]), { status: 200 }));
+  let holidays;
+  try { holidays = await new NagerHolidays().publicHolidays(2026, 'be'); } finally { setFetch((...args) => fetch(...args)); }
+  assert.deepEqual(holidays.map((h) => h.date), ['2026-12-25', '2026-12-29']);
+  const windows = travelWindows({ from: '2026-12-01', until: '2027-01-05', holidays, longWeekends: [] });
+  assert.ok(windows.every((w) => !w.label.includes("Stephen")));
+  assert.equal(leaveDaysNeeded('2026-12-28', '2026-12-29', new Set(holidays.map((h) => h.date))), 1);
 });

@@ -1,6 +1,6 @@
 // Booking organiser (reservations + Gmail import), notification settings and administrator dashboard.
 import { del, get, patch, post, put } from '../api.ts';
-import { fmtDate, fmtDateTime, fmtMoney, h, replace, toast } from '../dom.ts';
+import { extLink, fmtDate, fmtDateTime, fmtMoney, h, replace, toast } from '../dom.ts';
 import { badge, errorBox, field, loading } from '../components.ts';
 
 export async function bookingsView(root: HTMLElement) {
@@ -55,12 +55,12 @@ export async function notificationsView(root: HTMLElement) {
       h('button', { class: 'secondary', on: { click: async () => { try { await post('/api/notifications/phone', { phone: phone.value.trim() }); toast('Code sent on WhatsApp'); } catch (e) { toast((e as Error).message, 'error'); } } } }, 'Send code'),
       field('Code', code), h('button', { class: 'secondary', on: { click: async () => { try { await post('/api/notifications/phone/verify', { code: code.value.trim() }); toast('Number verified'); notificationsView(root); } catch (e) { toast((e as Error).message, 'error'); } } } }, 'Verify')) : null;
     const cmbPhone = h('input', { type: 'tel', value: ch.kind === 'callmebot' ? ch.phone ?? '' : '', placeholder: '+32470123456', autocomplete: 'tel' });
-    const cmbKey = h('input', { inputmode: 'numeric', placeholder: 'Key from the CallMeBot message', autocomplete: 'off' });
+    const cmbKey = h('input', { type: 'password', inputmode: 'numeric', placeholder: 'Key from the CallMeBot message', autocomplete: 'off' });
     const cmbCode = h('input', { inputmode: 'numeric', maxlength: 6, placeholder: '6-digit code' });
     const callmebot = ch.callmebotAvailable ? h('section', { class: 'panel' }, h('h2', null, `${ch.telegramAvailable ? 'Or: ' : '1. '}WhatsApp, free (CallMeBot)`),
       ch.kind === 'callmebot' && ch.verified ? h('p', { class: 'notice ok' }, `Connected: ${ch.phone}`) : null,
       h('ol', { class: 'small' },
-        h('li', null, 'Save +34 684 78 37 08 in your phone contacts (the CallMeBot number; check it on callmebot.com).'),
+        h('li', null, 'Open the ', extLink('https://www.callmebot.com/blog/free-api-whatsapp-messages/', 'official CallMeBot setup instructions'), ' and use the number currently published there. New-user registration can be unavailable; use Telegram if no slots are open.'),
         h('li', null, 'In WhatsApp, send it: I allow callmebot to send me messages'),
         h('li', null, 'Copy the API key it replies with and enter it below with your number.')),
       h('p', { class: 'small muted' }, 'Free for personal use. It can only message your own number, and gives no delivery receipts, so reminders show as "sent".'),
@@ -89,12 +89,13 @@ function selfTestPanel() {
   const out = h('div', { 'aria-live': 'polite' });
   const serp = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const mail = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const hotels = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const run = async (e: Event) => {
     const b = e.target as HTMLButtonElement; b.disabled = true;
     replace(out, loading('Testing every service from the server… (up to a minute)'));
     try {
-      const r = await post('/api/admin/selftest', { serpapiSearch: serp.checked, sendEmail: mail.checked });
-      const icon: Record<string, [string, 'ok' | 'bad' | 'muted']> = { ok: ['Works', 'ok'], failed: ['Problem', 'bad'], skipped: ['Skipped', 'muted'] };
+      const r = await post('/api/admin/selftest', { serpapiSearch: serp.checked, hotelSearch: hotels.checked, sendEmail: mail.checked });
+      const icon: Record<string, [string, 'ok' | 'bad' | 'muted']> = { ok: ['Works', 'ok'], failed: ['Problem', 'bad'], skipped: ['Skipped', 'muted'], configured: ['Configuration only', 'muted'] };
       replace(out, h('p', null, badge(r.summary, r.results.some((x: any) => x.status === 'failed') ? 'bad' : 'ok')),
         h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, ...['Service', 'Result', 'Details', 'Time'].map((x) => h('th', { scope: 'col' }, x)))),
           h('tbody', null, ...r.results.map((x: any) => h('tr', null, h('td', null, h('strong', null, x.name)), h('td', null, badge(...icon[x.status])),
@@ -102,8 +103,9 @@ function selfTestPanel() {
     } catch (err) { replace(out, errorBox(err)); } finally { b.disabled = false; }
   };
   return h('section', { class: 'panel' }, h('h2', null, 'Self-test'),
-    h('p', { class: 'small' }, 'Calls each live service once from the server and shows exactly what works. Free; nothing is booked.'),
+    h('p', { class: 'small' }, 'Checks configured services from the server. Flight and hotel searches are optional and count against your provider allowance. Nothing is booked; message delivery and checkout need separate verification.'),
     h('label', { class: 'check' }, serp, ' Include a live flight search (uses 1 of your free SerpApi searches)'),
+    h('label', { class: 'check' }, hotels, ' Include a live hotel search (may use 1 provider search)'),
     h('label', { class: 'check' }, mail, ' Send me a test email (to my own address)'),
     h('div', { class: 'actions' }, h('button', { class: 'primary', on: { click: run } }, 'Run self-test')), out);
 }

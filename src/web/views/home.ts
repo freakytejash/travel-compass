@@ -51,7 +51,8 @@ export async function homeView(root: HTMLElement) {
 
   const picker = placePicker({ label: 'Where do you start from?', value: home, allowLocate: true, placeholder: 'Your city', onChange: (p) => { home = p; saveHome(p); void showFor(p); } });
   const hero = h('section', { class: 'hero panel' },
-    h('h1', null, signedIn ? `Hi ${session.user!.displayName.split(' ')[0]} — where next?` : 'Where should you go next — and when?'),
+    h('p', { class: 'eyebrow' }, 'YOUR NEXT CHAPTER STARTS HERE'),
+    h('h1', null, signedIn ? `Hi ${session.user!.displayName.split(' ')[0]} — where next?` : 'Go somewhere wonderful. Spend a little less.'),
     h('p', { class: 'lede' }, 'Pick your city. We find the long weekends and holiday weeks that save leave days, compare every airport near you, and suggest the cheapest good trips. Choose one and we line up the flights, stays, car rental and tickets to book.'),
     picker, airportsBox,
     h('div', { class: 'actions' },

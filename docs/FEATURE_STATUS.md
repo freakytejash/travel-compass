@@ -1,9 +1,15 @@
 # Feature status
 
-Status as of 2026-11-04. Categories:
+Status updated 2026-12-02. Current audit: [REVIEW_2026-12-02.md](REVIEW_2026-12-02.md).
+
+The public Render dashboard, readiness endpoint and Belgian holiday-window endpoint were observed working. The holiday response exposed a bank-only holiday filtering bug, fixed in this revision and awaiting deployment. The GitHub base inspected was `c764d37`. Authenticated production provider checks and real message delivery have not been independently verified in this session. Earlier implementation notes below describe local test coverage, not live proof.
+
+New in this revision: ocean/indigo/coral design, richer daily guide (routes, carry list, cost notes, tomorrow preview), My Maps CSV, UTC calendar export with per-event alarms, optional hotel self-test and Telegram identity check, and truthful diagnostics/delivery labels. No new application dependencies or paid subscriptions.
+
+Categories:
 
 - **Tested locally** — implemented and covered by automated tests against PostgreSQL with mocked providers.
-- **Verified live** — configured and confirmed against the real provider. *Nothing is in this category yet*: the build environment had no network access to any provider.
+- **Verified live** — configured and confirmed against the real provider. Only the public checks explicitly listed above were verified in this session; provider transactions require authenticated checks.
 - **Awaiting credentials** — implemented adapter; needs keys and a live check.
 - **Not implemented**
 - **Blocked** — needs a provider capability or business approval the code cannot supply.
@@ -68,7 +74,7 @@ The admin page (`/admin`) shows the same information at runtime and marks an int
 
 ## Free provider stack (added 2026-11-04)
 
-All of these are implemented and tested locally against simulated network responses in the documented formats (`test/unit/free-adapters.test.ts`, `test/integration/free-stack.test.ts`). **None has been verified live from this build environment**, which has no internet access to these services. Run `npm run check:integrations` after setup.
+All of these are implemented and tested locally against simulated network responses in the documented formats (`test/unit/free-adapters.test.ts`, `test/integration/free-stack.test.ts`). **Provider transactions have not been independently verified live in this session.** The public app and holiday response were inspected separately. Run `npm run check:integrations` after setup.
 
 | Feature | Status |
 |---|---|
@@ -91,4 +97,4 @@ All of these are implemented and tested locally against simulated network respon
 |---|---|
 | WhatsApp reminders via CallMeBot (free, personal, own number only): encrypted key, code verification, scheduled briefing marked "sent" (no receipts) | Tested locally with simulated CallMeBot responses (`test/integration/callmebot.test.ts`); not verified live |
 | Meta Cloud API test number (free, up to 5 verified numbers) | Supported by the existing WhatsApp adapter; its default 24-hour access token is impractical for scheduled reminders |
-| Render Blueprint (`render.yaml`) + Neon free Postgres, Telegram webhook auto-registration, idle worker that sleeps until the next job is due | Implemented and the worker timing tested locally; **not deployed** — needs the owner's GitHub, Render and Neon accounts |
+| Render Blueprint (`render.yaml`) + Neon free Postgres, Telegram webhook auto-registration, idle worker that sleeps until the next job is due | Implemented and the worker timing tested locally; **existing app deployed**; this revision awaits publishing access. A sleeping free web service cannot guarantee scheduled message timing |

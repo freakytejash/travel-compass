@@ -23,7 +23,7 @@ export class NagerHolidays {
   publicHolidays(year: number, country: string): Promise<PublicHoliday[]> {
     const cc = country.toUpperCase();
     // Nager returns 404 (empty body) for unsupported countries; treat that as "no holiday data".
-    return this.cached(`ph:${year}:${cc}`, () => (requestJson<PublicHoliday[] | null>(`${this.base}/PublicHolidays/${year}/${cc}`, { provider: 'nager_date', operation: 'holidays', timeoutMs: 10000, retries: 1 }).catch((e) => { if (e?.status === 404 || e?.status === 204) return []; throw e; })).then((x) => (Array.isArray(x) ? x : [])));
+    return this.cached(`ph:${year}:${cc}`, () => (requestJson<PublicHoliday[] | null>(`${this.base}/PublicHolidays/${year}/${cc}`, { provider: 'nager_date', operation: 'holidays', timeoutMs: 10000, retries: 1 }).catch((e) => { if (e?.status === 404 || e?.status === 204) return []; throw e; })).then((x) => (Array.isArray(x) ? x.filter((h) => !h.types?.length || h.types.includes('Public')) : [])));
   }
 
   longWeekends(year: number, country: string): Promise<LongWeekend[]> {

@@ -105,3 +105,12 @@ src/server/http/       router, validation, CSRF, rate limits
 src/web/               browser app
 test/                  unit, adapter-contract and integration tests (mocks in test/helpers)
 ```
+
+
+## December 2026 review
+
+See [the review and release checklist](docs/REVIEW_2026-12-02.md) for verified live checks, local validation and remaining launch blockers.
+
+The itinerary offers day route links, a trip-wide My Maps CSV, printing, and a calendar download with a 15-minute alarm on each valid event. Calendar events use each destination's time zone and export UTC times; import the file into a calendar and enable its notifications. CSV exports retain researched addresses and coordinates. Costs retain their original source basis; missing costs are never filled with invented totals.
+
+In Admin → Self-test, live flights and live hotels have separate optional checkboxes. They consume provider allowance. The test email goes only to the signed-in administrator. A successful send means provider acceptance, not inbox delivery. Telegram authentication checks the token's actual bot identity without sending a message. Configuration-only and skipped checks do not prove functionality.

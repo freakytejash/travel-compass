@@ -207,3 +207,14 @@ test('destination ideas are verified against live data; unverifiable AI suggesti
   assert.ok(s.result.destinations[0].reasons.some((x: string) => /Quoted flights/.test(x)));
   assert.ok(s.result.destinations[0].reasons.some((x: string) => /Forecast|Historical climate/.test(x)));
 });
+
+
+test('calendar export contains alarms and never exposes another customer’s trip', async () => {
+  const result = await c.get(`/api/trips/${tripId}/calendar`);
+  assert.equal(result.status, 200);
+  assert.ok(result.body.content.startsWith('BEGIN:VCALENDAR'));
+  assert.ok(result.body.content.includes('BEGIN:VALARM'));
+  const other = await signUp(h, 'calendar-other@example.com');
+  assert.equal((await other.get(`/api/trips/${tripId}/calendar`)).status, 404);
+  assert.equal((await h.client().get(`/api/trips/${tripId}/calendar`)).status, 401);
+});

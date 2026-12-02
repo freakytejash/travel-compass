@@ -5,6 +5,7 @@ import { badge, errorBox, field, loading, placePicker } from '../components.ts';
 import { navigate } from '../app.ts';
 import { bookingPanel } from './booking.ts';
 import { bookTab } from './book.ts';
+import { carryList, dayCosts, dayRoutes, myMapsCsv } from '../../shared/dayGuide.ts';
 import type { Place } from '../../shared/types.ts';
 
 type Tab = 'book' | 'plan' | 'discover' | 'flights' | 'stays' | 'flex' | 'bookings' | 'reminders';
@@ -104,7 +105,11 @@ function planTab(c: TabCtx) {
   } } }, c.detail.days.length ? 'Regenerate whole plan' : 'Generate plan');
   const days = c.detail.days.map((d: any) => dayCard(c, d));
   replace(c.root, stopsEditor(c), h('section', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', null, 'Day by day'), gen),
+    h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical daily guide, built from current sources.')), gen),
+    days.length ? h('div', { class: 'row day-tools' },
+      h('button', { class: 'secondary small', on: { click: async () => { try { const r = await get(`/api/trips/${c.id}/calendar`); downloadText(r.content, 'travel-compass.ics', 'text/calendar'); } catch (e) { toast((e as Error).message, 'error'); } } } }, '📅 Calendar + 15-minute alerts'),
+      h('button', { class: 'ghost small', on: { click: () => downloadMap(c.detail.days) } }, '🗺 My Maps CSV'),
+      h('button', { class: 'ghost small', on: { click: () => window.print() } }, 'Print itinerary')) : null,
     !c.detail.offers.some((o: any) => o.kind === 'flight' && o.selected) ? h('p', { class: 'notice info' }, 'Tip: select a flight first so arrival and departure days use real flight times.') : null,
     t.planStatus === 'generating' ? h('div', { class: 'notice info' }, loading('Researching venues, menus, hikes and weather…')) : null,
     days.length ? h('div', { class: 'days' }, ...days) : h('p', { class: 'empty' }, 'No itinerary yet.')));
@@ -120,19 +125,38 @@ async function pollPlan(c: TabCtx) {
   }
 }
 
-const KIND_ICON: Record<string, string> = { wake: '☀', breakfast: '☕', lunch: '🍽', dinner: '🍷', activity: '◆', hike: '⛰', transfer: '→', break: '·', checkin: '🛏', checkout: '🧳', flight: '✈', travel: '✈' };
+const KIND_ICON: Record<string, string> = { wake: '☀', breakfast: '☕', lunch: '🍽', dinner: '🥗', activity: '📍', hike: '⛰', transfer: '→', break: '·', checkin: '🛏', checkout: '🧳', flight: '✈', travel: '✈' };
+
+function downloadMap(days: any[]) { downloadText(myMapsCsv(days), 'travel-compass-map.csv', 'text/csv;charset=utf-8'); }
+
+function downloadText(content: string, filename: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = h('a', { download: filename });
+  a.href = url; // Controlled object URL; the generic DOM helper intentionally rejects blob: links.
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function dayCard(c: TabCtx, d: any) {
   const w = d.weather;
   const otherDays = c.detail.days.filter((x: any) => x.date !== d.date);
+  const routes = dayRoutes(d.items);
+  const costs = dayCosts(d.items);
+  const tomorrow = c.detail.days.filter((x: any) => x.date > d.date).sort((a: any, b: any) => a.date.localeCompare(b.date))[0];
   return h('article', { class: `day ${d.status}` },
     h('header', null,
       h('div', null, h('h3', null, fmtDate(d.date, { weekday: 'long', day: 'numeric', month: 'long' })), h('p', { class: 'small' }, `${c.detail.stops.find((s: any) => s.id === d.stopId)?.place.name ?? ''} · times in ${d.timeZone}`)),
       h('div', { class: 'day-meta' },
         w ? h('span', { class: 'weather', title: w.kind === 'forecast' ? 'Forecast' : 'Historical climate average — not a forecast' }, `${w.kind === 'forecast' ? 'Forecast' : 'Typical'} ${w.tempMinC ?? '?'}–${w.tempMaxC ?? '?'}°C · ${w.precipitationProbability ?? '?'}% rain`) : badge('No weather data', 'muted'),
-        d.status === 'complete' ? badge('Verified sources', 'ok') : badge('Incomplete', 'warn'))),
+        d.status === 'complete' ? badge('Plan complete', 'ok') : badge('Incomplete', 'warn'))),
     d.missing?.length ? h('div', { class: 'notice warn' }, h('strong', null, 'Missing from this day: '), d.missing.join('; ')) : null,
+    h('div', { class: 'day-tools row' }, ...routes.map((url, i) => extLink(url, routes.length > 1 ? `🧭 Route ${i + 1}` : '🧭 Open day route')),
+      h('button', { class: 'ghost small', on: { click: () => downloadMap(c.detail.days) } }, 'Export trip to My Maps CSV')),
     h('ol', { class: 'timeline' }, ...d.items.map((it: any) => itemRow(c, d, it, otherDays))),
+    h('div', { class: 'day-brief grid2' },
+      h('section', null, h('h4', null, '🎒 Before you head out'), h('ul', null, ...carryList(d.items, w?.precipitationProbability).map((text) => h('li', null, text)))),
+      h('section', null, h('h4', null, '💶 Today’s cost notes'), costs.length ? h('ul', null, ...costs.map((x) => h('li', null, `${x.name}: ${x.text}${x.estimated ? ' (estimate)' : ' (source-listed)'}`))) : h('p', { class: 'small muted' }, 'Prices are not available yet. Check menus and ticket pages before booking.'), h('p', { class: 'small muted' }, 'Amounts retain the source’s price basis. Transport, accommodation and unpriced stops are additional.'))),
+    tomorrow ? h('p', { class: 'tomorrow' }, '✨ Up next: ', tomorrow.items.find((it: any) => ['activity', 'hike'].includes(it.kind))?.title ?? fmtDate(tomorrow.date)) : null,
     d.notes?.length ? h('ul', { class: 'day-notes' }, ...d.notes.map((n: string) => h('li', null, n))) : null,
     h('footer', null,
       h('button', { class: 'ghost small', on: { click: async () => { try { await post(`/api/trips/${c.id}/plan`, { date: d.date }); toast('Regenerating this day'); await pollPlan(c); } catch (e) { toast((e as Error).message, 'error'); } } } }, 'Regenerate day'),
@@ -149,14 +173,14 @@ function itemRow(c: TabCtx, d: any, it: any, otherDays: any[]) {
     h('select', { 'aria-label': 'Move to day', class: 'small', on: { change: async (e: Event) => { const to = (e.target as HTMLSelectElement).value; if (!to) return; try { await post(`/api/trips/${c.id}/items/${it.id}/move`, { toDate: to }); await c.refresh(); } catch (err) { toast((err as Error).message, 'error'); (e.target as HTMLSelectElement).value = ''; } } } },
       h('option', { value: '' }, 'Move to…'), ...otherDays.map((x) => h('option', { value: x.date }, fmtDate(x.date))))) : null;
   return h('li', { class: `item ${it.kind}${minor ? ' minor' : ''}` },
-    h('span', { class: 'time mono' }, it.startLocal.slice(11, 16)),
+    h('span', { class: 'time mono' }, `${it.startLocal.slice(11, 16)}–${it.endLocal.slice(11, 16)}`),
     h('span', { class: 'icon', 'aria-hidden': 'true' }, KIND_ICON[it.kind] ?? '·'),
     h('div', { class: 'item-body' },
       h('p', { class: 'item-title' }, it.title, it.bookingRequired === 'yes' ? badge('Book ahead', 'warn') : it.bookingRequired === 'recommended' ? badge('Reservation recommended', 'info') : null),
       v ? h('p', { class: 'small' }, v.address, ' · ', extLink(v.mapsUrl, 'Map'), v.website ? [' · ', extLink(v.website, 'Website')] : null) : null,
       it.why ? h('p', { class: 'why' }, it.why) : null,
       v?.price ? h('p', { class: 'small' }, `Price: ${v.price.text}`, v.price.provenance === 'estimate' ? ' (estimate)' : '') : null,
-      v?.openingHours?.length ? h('details', { class: 'small' }, h('summary', null, 'Opening hours'), h('ul', null, ...v.openingHours.map((x: string) => h('li', null, x)))) : null,
+      v?.openingHours?.length ? h('details', { class: 'small' }, h('summary', null, 'Source-listed hours · reconfirm before visiting'), h('ul', null, ...v.openingHours.map((x: string) => h('li', null, x)))) : null,
       v?.dishes?.length ? h('ul', { class: 'dishes' }, ...v.dishes.map((x: any) => h('li', null, x.name, ' ', badge(x.dietStatus === 'confirmed' ? 'menu-labelled' : x.dietStatus === 'likely' ? 'check stock/sauce' : 'unconfirmed', x.dietStatus === 'confirmed' ? 'ok' : 'warn'), h('span', { class: 'small muted' }, ` ${x.note}`)))) : null,
       it.uncertainty ? h('p', { class: 'uncertainty' }, it.uncertainty) : null,
       it.sources?.length ? h('p', { class: 'sources small' }, 'Sources: ', ...it.sources.flatMap((s: any, i: number) => [i ? ', ' : '', extLink(s.url, s.title || s.provider)]), it.retrievedAt ? ` · retrieved ${fmtDateTime(it.retrievedAt)}` : '') : null,
@@ -311,7 +335,7 @@ function bookingsTab(c: TabCtx) {
 async function remindersTab(c: TabCtx) {
   try {
     const [ch, list] = await Promise.all([get('/api/notifications/channel'), get(`/api/trips/${c.id}/notifications`)]);
-    const label: Record<string, [string, 'ok' | 'warn' | 'bad' | 'info' | 'muted']> = { scheduled: ['Scheduled', 'info'], sending: ['Sending', 'info'], sent: ['Sent (awaiting delivery receipt)', 'info'], delivered: ['Delivered', 'ok'], read: ['Read', 'ok'], failed: ['Failed', 'bad'], cancelled: ['Cancelled', 'muted'] };
+    const label: Record<string, [string, 'ok' | 'warn' | 'bad' | 'info' | 'muted']> = { scheduled: ['Scheduled', 'info'], sending: ['Sending', 'info'], sent: [ch.kind === 'callmebot' ? 'Sent to gateway (no delivery receipts)' : ch.kind === 'telegram' ? 'Accepted by Telegram' : 'Sent (awaiting delivery receipt)', 'info'], delivered: ['Delivered', 'ok'], read: ['Read', 'ok'], failed: ['Failed', 'bad'], cancelled: ['Cancelled', 'muted'] };
     replace(c.root, h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', null, 'Reminders'), h('a', { class: 'button ghost small', href: '/notifications' }, 'Settings')),
       !ch.available ? h('p', { class: 'notice info' }, 'Automatic WhatsApp reminders are not available yet.') : !ch.optedIn ? h('p', { class: 'notice info' }, 'Reminders are off. Verify your number and opt in under Settings.') : null,
       list.length ? h('ul', { class: 'list' }, ...list.map((n: any) => h('li', null, h('strong', null, n.kind === 'pretrip_briefing' ? 'Pre-trip briefing' : 'Daily schedule'), ` · ${fmtDateTime(n.scheduledFor)} `, badge(...(label[n.status] ?? [n.status, 'muted'])), n.lastError && n.status !== 'delivered' ? h('span', { class: 'small muted' }, ` ${n.lastError}`) : null)))

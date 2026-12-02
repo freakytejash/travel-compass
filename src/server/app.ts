@@ -17,6 +17,7 @@ import * as reservations from './services/reservations.ts';
 import * as notifications from './services/notifications.ts';
 import * as admin from './services/admin.ts';
 import * as ideas from './services/ideas.ts';
+import { tripCalendar } from './domain/calendar.ts';
 import { selfTest } from './services/selftest.ts';
 import { bookingPlan } from './services/bookAll.ts';
 
@@ -148,6 +149,10 @@ export function createApp(ctx: AppContext) {
   // ---------- trips ----------
   r.get('/api/trips', async (c) => trips.listTrips(ctx, c.user!.id), { auth: 'user' });
   r.post('/api/trips', async (c) => trips.createTrip(ctx, c.user!.id, tripSchema.parse(c.body)), { auth: 'user' });
+  r.get('/api/trips/:id/calendar', async (c) => {
+    const detail = await trips.getTripDetail(ctx, c.user!.id, c.params.id);
+    return { content: tripCalendar(detail.trip.id, detail.days, ctx.now()) };
+  }, { auth: 'user' });
   r.get('/api/trips/:id', async (c) => trips.getTripDetail(ctx, c.user!.id, c.params.id), { auth: 'user' });
   r.patch('/api/trips/:id', async (c) => {
     const b = v.object({ version: v.number({ int: true, min: 1 }), changes: tripSchema }).parse(c.body);
@@ -257,8 +262,8 @@ export function createApp(ctx: AppContext) {
   r.get('/api/admin/health', () => admin.health(ctx), { auth: 'admin' });
   r.get('/api/admin/stats', () => admin.stats(ctx), { auth: 'admin' });
   r.post('/api/admin/selftest', async (c) => {
-    const b = v.object({ serpapiSearch: v.optional(v.bool()), sendEmail: v.optional(v.bool()) }).parse(c.body ?? {});
-    return selfTest(ctx, { adminEmail: c.user!.email, serpapiSearch: b.serpapiSearch, sendEmail: b.sendEmail });
+    const b = v.object({ serpapiSearch: v.optional(v.bool()), hotelSearch: v.optional(v.bool()), sendEmail: v.optional(v.bool()) }).parse(c.body ?? {});
+    return selfTest(ctx, { adminEmail: c.user!.email, serpapiSearch: b.serpapiSearch, hotelSearch: b.hotelSearch, sendEmail: b.sendEmail });
   }, { auth: 'admin', rate: 'expensive' });
 
   function redirect(c: Ctx, to: string) { c.res.writeHead(302, { Location: to }); c.res.end(); return undefined; }
