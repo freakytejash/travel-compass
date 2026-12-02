@@ -24,8 +24,8 @@ services:
         sync: false
       - key: ADMIN_EMAILS                   # the email you will sign up with
         sync: false
-      - key: EMAIL_LOG_ONLY                 # set "false" once BREVO_API_KEY is in; "true" only prints links to Render's Logs
-        value: "true"
+      - key: EMAIL_LOG_ONLY                 # production verification/reset emails require a configured provider
+        value: "false"
       - key: BREVO_API_KEY                  # free 300 emails/day; sends real verification emails to any address
         sync: false
       - key: RESEND_API_KEY                 # alternative; needs your own verified domain to reach other people
