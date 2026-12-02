@@ -16,6 +16,16 @@ Categories:
 
 The admin page (`/admin`) shows the same information at runtime and marks an integration "verified live" only after this deployment records a successful call.
 
+## Context-aware planning update — 2026-12-02
+
+A Smart trip briefing is shown directly above the itinerary. Regional mainland Central-European journeys consider party size: car is flagged for group comparison, and rail for smaller parties. This is provisional geography-based advice, not a proof of road availability or cheapest rental. Saved transport mode and departure/return times persist in PostgreSQL and affect itinerary travel blocks, booking checklist and reminder content. Ground trips no longer require a selected flight or airport transfer. New regional trip ideas skip automatic flight searches when ground travel is suggested.
+
+Rental pickup search is explicit and uses one request from the existing SerpApi allowance, cached for 30 minutes. It returns nearby named branches, addresses, map directions, ratings and regular hours, sorted by distance. Dated rental prices, cross-border permission, deposits, insurance, licence eligibility and holiday hours must be confirmed at the rental provider. No new paid service was enabled.
+
+Seasonal context uses trip dates and hemisphere. Strasbourg has a runtime official-source adapter: market dates and Christmas Eve/Day closure statements must match the travel year before an event is scheduled. Market visits use an already researched cathedral venue and independently checked official market-location text. No market visit is added on 25 December; the 24th is capped at 18:00. Other destinations currently receive seasonal research prompts and links, not a universally verified event calendar. Optional hiking failures no longer mark an otherwise usable city plan incomplete. Historical climate statistics do not cancel outdoor activities as though they were actual forecasts.
+
+Validation: strict build and 124 tests passed, including a three-person Strasbourg car trip, persisted preference, Christmas scheduling/closure, origin rental checklist and ground-transport reminder content. A live official-source check confirmed the current Strasbourg adapter. Live rental branch inventory and the customer's authenticated regenerated trip have not been independently checked.
+
 ## Itinerary recovery fix — 2026-12-02
 
 Production venue-source failures stopped Strasbourg and Prague generation. The default Overpass instance is now Private.coffee; requests are bounded and can fail over to another public instance. When map requests fail, named and geolocated Wikivoyage listings provide a cached, attributed fallback without using an AI model to invent venues. Listing hours, prices, dietary suitability and trail status remain unconfirmed unless the source explicitly supports them. Source retrieval is current; community listing edits can be older and are labelled. Live local Strasbourg checks returned the cathedral, Palais des Rohan, Barrage Vauban and other named listings.

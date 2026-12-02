@@ -1,3 +1,6 @@
+import { searchRentalPickups } from './services/rentalPickups.ts';
+import { saveJourney } from './services/journey.ts';
+import { seasonalContext } from './services/seasonal.ts';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,6 +153,9 @@ export function createApp(ctx: AppContext) {
   // ---------- trips ----------
   r.get('/api/trips', async (c) => trips.listTrips(ctx, c.user!.id), { auth: 'user' });
   r.post('/api/trips', async (c) => trips.createTrip(ctx, c.user!.id, tripSchema.parse(c.body)), { auth: 'user' });
+  r.post('/api/trips/:id/rental-pickups', c=>searchRentalPickups(ctx,c.user!.id,c.params.id),{auth:'user',rate:'expensive'});
+  r.put('/api/trips/:id/journey', async c => {const result=await saveJourney(ctx,c.user!.id,c.params.id,v.object({mode:v.enum(['auto','car','train','bus','flight']),departTime:v.time(),returnTime:v.time()}).parse(c.body));await notifications.scheduleTripNotifications(ctx,c.user!.id,c.params.id);return result;}, {auth:'user'});
+  r.get('/api/trips/:id/seasonal', async c => {const detail=await trips.getTripDetail(ctx,c.user!.id,c.params.id);return Promise.all(detail.stops.map(s=>seasonalContext(s.place,s.arriveDate,s.departDate)));}, {auth:'user'});
   r.post('/api/trips/:id/finalize', async (c) => {
     const detail = await trips.getTripDetail(ctx, c.user!.id, c.params.id);
     if (detail.trip.endDate && detail.trip.endDate < ctx.now().toISOString().slice(0,10)) throw new HttpError(400, 'invalid_input', 'This trip has already ended.');

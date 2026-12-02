@@ -12,6 +12,8 @@ export interface Candidate {
   venue: Venue;
   durationMinutes: number;
   outdoor: boolean;
+  /** Verified date-limited events can take precedence over generic nearby sights. */
+  priority?: number;
   /** null = hours unknown for this date (scheduled with an uncertainty note); [] = closed this date. */
   openWindows: OpenWindow[] | null;
   bookingRequired: ItineraryItem['bookingRequired'];
@@ -103,7 +105,7 @@ function earliestOpenStart(windows: OpenWindow[] | null, from: number, duration:
 }
 
 export function weatherUnsuitable(c: Candidate, w: DayWeather | null): string | null {
-  if (!c.outdoor || !w) return null;
+  if (!c.outdoor || !w || w.kind === 'climate') return null;
   if (w.precipitationProbability !== null && w.precipitationProbability >= 60) return `${w.kind === 'forecast' ? 'Forecast' : 'Historical climate'} shows ${w.precipitationProbability}% chance of precipitation`;
   if (w.windMaxKmh !== null && w.windMaxKmh >= 50) return `Strong wind expected (${Math.round(w.windMaxKmh)} km/h)`;
   if (w.tempMaxC !== null && w.tempMaxC >= 35 && c.kind === 'hike') return `Heat (${Math.round(w.tempMaxC)}°C) makes a hike risky`;
@@ -139,7 +141,7 @@ export function scheduleDay(inputArg: DayInput): DayResult {
   if (!isArrival) {
     push({ kind: 'wake', startLocal: at(wakeMin), endLocal: at(wakeMin + input.prepMinutes), title: 'Wake up and get ready', venue: null, why: `Based on a ${wakeTime} wake-up and ${input.prepMinutes} minutes of preparation.`, bookingRequired: 'no', uncertainty: '' });
   } else if (input.arrivalNote) {
-    push({ kind: 'travel', startLocal: at(dayStart), endLocal: at(dayStart), title: input.arrivalNote, venue: null, why: 'Activities start only after you have landed and reached the city.', bookingRequired: 'no', uncertainty: '' });
+    push({ kind: 'travel', startLocal: at(dayStart), endLocal: at(dayStart), title: input.arrivalNote, venue: null, why: 'Activities start after your journey and arrival transfer.', bookingRequired: 'no', uncertainty: '' });
   }
 
   let cursor = dayStart;
@@ -197,7 +199,7 @@ export function scheduleDay(inputArg: DayInput): DayResult {
   let pos = here;
   const pool = [...chosen];
   while (pool.length) {
-    pool.sort((a, b) => (pos ? haversineKm(pos, a.venue) - haversineKm(pos, b.venue) : 0));
+    pool.sort((a, b) => (b.priority??0)-(a.priority??0) || (pos ? haversineKm(pos, a.venue) - haversineKm(pos, b.venue) : 0));
     const next = pool.shift()!; ordered.push(next); pos = next.venue;
   }
 

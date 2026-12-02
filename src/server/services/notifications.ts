@@ -1,3 +1,6 @@
+import { journeyPreferences } from './journey.ts';
+import { tripAdvice } from '../../shared/tripAdvice.ts';
+import { addMinutesLocal } from '../domain/time.ts';
 import { dayRoutes } from '../../shared/dayGuide.ts';
 // Reminders over WhatsApp (paid templates) or Telegram (free): verified opt-in, persistent scheduling, duplicate-send protection, delivery tracking, opt-out.
 import crypto from 'node:crypto';
@@ -108,7 +111,8 @@ export async function scheduleTripNotifications(ctx: AppContext, userId: string,
   const profile = await getProfile(ctx, userId);
   const homeTz = profile.timeZone;
   const flight = await selectedFlight(ctx, tripId);
-  const departUtc = flight?.slices[0]?.segments[0]?.departUtc ?? fromLocal(`${trip.startDate}T09:00`, homeTz).toISOString();
+  const journey=await journeyPreferences(ctx,tripId);
+  const departUtc = flight?.slices[0]?.segments[0]?.departUtc ?? fromLocal(`${trip.startDate}T${journey.departTime}`, trip.origin?.timeZone??homeTz).toISOString();
   let scheduled = 0;
   const finalized = (await ctx.db.query('SELECT 1 FROM kv_state WHERE key=$1',[`trip_finalized:${tripId}`])).rows.length > 0;
   if (finalized && ['planned','booked'].includes(trip.status) && ['callmebot','telegram'].includes(c.kind)) {
@@ -131,6 +135,7 @@ export async function scheduleTripNotifications(ctx: AppContext, userId: string,
 }
 
 async function selectedFlight(ctx: AppContext, tripId: string): Promise<FlightOffer | null> {
+  const pref=await journeyPreferences(ctx,tripId); if(!['auto','flight'].includes(pref.mode))return null;
   const r = await ctx.db.query<any>(`SELECT data FROM offers WHERE trip_id=$1 AND kind='flight' AND selected ORDER BY quoted_at DESC LIMIT 1`, [tripId]);
   return r.rows[0]?.data?.offer ?? null;
 }
@@ -166,6 +171,15 @@ export async function buildPretripParams(ctx: AppContext, userId: string, tripId
     const tl = computeDepartureTimeline({ departUtc: s.departUtc, airportTz: s.departTz, homeTz: profile.timeZone, international: intl, checkedBag: profile.checkedBag, checkedIn: checkin.startsWith('Checked'), transferMinutes: minutes, transferSource: source, prepMinutes: profile.prepMinutes });
     wake = tl.wakeLocal.slice(11, 16); leave = tl.leaveHomeLocal.slice(11, 16);
     transfer = `${minutes} min to ${s.from} (${source === 'live_traffic' ? 'live traffic estimate' : 'planning assumption'}), at airport by ${tl.arriveAirportLocal.slice(11, 16)}`;
+  }
+  if(!flight){
+    const journey=await journeyPreferences(ctx,tripId);const advice=tripAdvice(trip,stops,journey);
+    if(advice.mode!=='flight'){
+      flightText=`${advice.mode==='auto'?'Transport to confirm':advice.mode} journey to ${stops[0]?.place.cityName??stops[0]?.place.name??trip.title} (planning assumption)`;
+      checkin='Not applicable to ground transport; confirm tickets or rental collection instead';
+      leave=journey.departTime;wake=addMinutesLocal(`${trip.startDate}T${leave}`,-profile.prepMinutes,trip.origin?.timeZone??profile.timeZone).slice(11,16);
+      transfer=advice.mode==='car'?`Driving estimate ${advice.estimatedDriveMinutes??'?'} minutes including a break allowance. Confirm pickup, traffic, fuel, cross-border fees and parking.`:'Confirm actual station/coach departure and transfer times before travelling.';
+    }
   }
   if (shareRefs && flightRes?.confirmation_code) flightText += ` · Ref ${flightRes.confirmation_code}`;
   const stayText = stayRes.length ? stayRes.map((r) => `${r.details?.propertyName ?? r.provider_name}${shareRefs && r.confirmation_code ? ` (ref ${r.confirmation_code})` : ''}`).join('; ') : 'No accommodation confirmation imported yet';
@@ -299,7 +313,7 @@ export function renderTemplate(kind: string, p: string[], channel: 'telegram' | 
   const stop = channel === 'telegram' ? 'Send /stop to stop reminders.' : 'Turn reminders off in Travel Compass → Reminders.';
   if (kind === 'trip_finalized') return [`Your Travel Compass plan is finalized: ${p[0]}`, p[1], p[2], '', 'Your plan is ready. This does not confirm ticket or accommodation purchases.', stop].join('\n');
   if (kind === 'pretrip_briefing') return [
-    `Hi ${p[0]}, your trip (${p[1]}) starts tomorrow.`, p[11] ?? '', '', `Flight: ${p[2]}`, `Check-in: ${p[3]}`, `Wake up ${p[4]}, leave home ${p[5]}.`, `Transfer: ${p[6]}`,
+    `Hi ${p[0]}, your trip (${p[1]}) starts tomorrow.`, p[11] ?? '', '', `${p[3]?.startsWith('Not applicable')?'Journey':'Flight'}: ${p[2]}`, `Check-in: ${p[3]}`, `Wake up ${p[4]}, leave home ${p[5]}.`, `Transfer: ${p[6]}`,
     `Stay: ${p[7]}`, `Weather: ${p[8]}`, '', `Day 1: ${p[9]}`, `Food: ${p[10]}`, '', stop].join('\n').slice(0,3400);
   if (kind === 'daily_schedule') return [`Good morning ${p[0]}! ${p[1]} in ${p[2]}:`, p[6] ?? '', p[3].split(' · ').join('\n'), '', `Weather: ${p[4]}`, p[5], '', stop].join('\n');
   return p.join('\n');

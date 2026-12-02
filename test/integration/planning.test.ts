@@ -231,3 +231,27 @@ test('one failed research category saves a visibly incomplete new plan with the 
     assert.ok(d.days.every((day:any)=>day.missing.some((m:string)=>m.includes('breakfast'))),'failed category is explicit');
   } finally { h.mocks.places.textSearch=original; }
 });
+
+test('saved car journey drives itinerary timing, booking checklist and date-aware Christmas markets', async () => {
+  const {setFetch}=await import('../../src/server/integrations/http.ts');
+  setFetch((async(input:any)=>{assert.match(String(input),/strasbourg.eu/);return new Response(String(input).includes('foire-aux')?'du vendredi 27 novembre au jeudi 24 décembre 2026. Jeudi 24 décembre de 11h30 à 18h00. Aucun chalet n’est ouvert le 25 décembre.':'2026 Around the Cathedral');}) as typeof fetch);
+  try{
+    const sx={...PLACES.BCN,name:'Strasbourg',cityName:'Strasbourg',lat:48.58,lng:7.75,countryCode:'FR',timeZone:'Europe/Paris'};
+    const id=(await c.post('/api/trips',{title:'Christmas in Strasbourg',origin:PLACES.BRU,adults:3,startDate:'2026-12-23',endDate:'2026-12-25',stops:[{place:sx,arriveDate:'2026-12-23',departDate:'2026-12-25'}]})).body.id;
+    assert.equal((await c.put(`/api/trips/${id}/journey`,{mode:'car',departTime:'08:00',returnTime:'16:00'})).status,200);
+    await c.post(`/api/trips/${id}/plan`,{});await h.worker.drain();const detail=(await c.get(`/api/trips/${id}`)).body;
+    assert.equal(detail.journey.mode,'car');assert.equal(detail.travelAdvice.mode,'car');assert.equal(detail.days.length,3);
+    assert.ok(detail.days[0].items.some((i:any)=>/Travel by car/.test(i.title)));
+    assert.ok(!JSON.stringify(detail.days).includes('no flight selected'));
+    assert.ok(detail.days.find((d:any)=>d.date==='2026-12-25').notes.some((n:string)=>/stalls are closed today/.test(n)));
+    assert.ok(!detail.days.find((d:any)=>d.date==='2026-12-25').items.some((i:any)=>i.title.includes('Christmas market')));
+    assert.ok(detail.days.slice(0,2).some((d:any)=>d.items.some((i:any)=>i.title.includes('Christmas market'))));
+    const checklist=(await c.get(`/api/trips/${id}/book`)).body;
+    assert.ok(!checklist.items.some((i:any)=>i.section==='flights'));
+    assert.ok(checklist.items.some((i:any)=>i.title.includes('Rental collection near Brussels')));
+    const user=(await h.ctx.db.query<any>('SELECT id FROM users WHERE email=$1',['traveller@example.com'])).rows[0];
+    const {buildPretripParams}=await import('../../src/server/services/notifications.ts');
+    const params=await buildPretripParams(h.ctx,user.id,id,false);
+    assert.match(params[2],/^car journey/);assert.match(params[3],/^Not applicable/);assert.equal(params[5],'08:00');
+  } finally {setFetch((...a)=>fetch(...a));}
+});

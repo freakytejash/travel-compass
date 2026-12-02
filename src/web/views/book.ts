@@ -41,7 +41,7 @@ export async function bookTab(c: { id: string; detail: any; refresh: () => Promi
         h('p', { class: 'notice info' }, 'Compare every way to travel first: ', h('a', { href: `/trips/${c.id}?tab=transport` }, 'Flights, trains, buses and cars')),
         h('div', { class: 'page-head' }, h('h2', null, 'Everything to book'), running ? badge('Searching live prices…', 'info') : null),
         h('p', null, `${plan.counts.toBook} to book · ${plan.counts.booked} booked`),
-        plan.totals.recommended ? h('p', { class: 'small' }, `Flights + stays: about ${fmtMoney(plan.totals.recommended, plan.totals.currency)} (best value) or ${fmtMoney(plan.totals.cheapest, plan.totals.currency)} (cheapest). ${plan.totals.note}`) : null,
+        plan.totals.recommended ? h('p', { class: 'small' }, `Priced bookings: about ${fmtMoney(plan.totals.recommended, plan.totals.currency)} (best value) or ${fmtMoney(plan.totals.cheapest, plan.totals.currency)} (cheapest). ${plan.totals.note}`) : null,
         plan.trip.budgetTotal && plan.totals.cheapest > plan.trip.budgetTotal ? h('p', { class: 'notice warn' }, `The cheapest combination is over your ${fmtMoney(plan.trip.budgetTotal, plan.totals.currency)} budget.`) : null,
         missing.length && !running ? h('button', { class: 'primary small', on: { click: startMissing } }, 'Search live prices now') : null,
         h('p', { class: 'small muted' }, 'You book and pay on the airline, hotel or rental site. Travel Compass never takes payment. Add bookings you made elsewhere on the Bookings tab so this list stays current.')),

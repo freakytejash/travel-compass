@@ -1,3 +1,4 @@
+import { tripAdvice } from '../../shared/tripAdvice.ts';
 // Trip ideas: "when and where should I go?"
 // 1. Date windows from the traveller's public holidays and long weekends (Nager.Date, free).
 // 2. For the best few windows, one Google Travel Explore search each from ALL airports near home (SerpApi):
@@ -163,7 +164,9 @@ export async function chooseIdea(ctx: AppContext, userId: string, id: string, in
   });
   await ctx.db.query('UPDATE trip_ideas SET chosen_trip_id=$2 WHERE id=$1', [id, trip.id]);
   const started: string[] = [];
-  for (const kind of ['flight', 'stay'] as const) {
+  const advice=tripAdvice(trip,[{place}]);
+  const kinds: ('flight'|'stay')[]=['car','train','bus'].includes(advice.mode)?['stay']:['flight','stay'];
+  for (const kind of kinds) {
     try { await searches.startSearch(ctx, userId, trip.id, kind); started.push(kind); } catch (e) { await recordError(ctx, 'ideas.choose', e as Error, { kind }); }
   }
   try { await planning.requestPlan(ctx, userId, trip.id); started.push('plan'); } catch (e) { await recordError(ctx, 'ideas.choose', e as Error, { kind: 'plan' }); }

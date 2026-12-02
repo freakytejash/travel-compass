@@ -1,3 +1,6 @@
+import { journeyPreferences } from './journey.ts';
+import { tripAdvice, type JourneyPreferences } from '../../shared/tripAdvice.ts';
+import { seasonalContext, seasonalDayNote, type SeasonalContext } from './seasonal.ts';
 // Itinerary generation from live sources. Google Places supplies named venues (address, hours, price level, map links);
 // web research supplies hike facts and menu evidence; the AI selects and explains using only that data;
 // the deterministic scheduler assigns times. Nothing is invented: missing facts are reported as missing.
@@ -8,7 +11,7 @@ import { HttpError } from '../http/core.ts';
 import { assessDish, venueDietNote } from '../domain/diet.ts';
 import { scheduleDay, windowsForDate, type Candidate, type DayInput, type DayWeather, type MealCandidate } from '../domain/itinerary.ts';
 import { validateItems, sanitiseExternalText } from '../domain/planQuality.ts';
-import { addDays, addMinutesLocal, dateRange, haversineKm, toLocal } from '../domain/time.ts';
+import { fromLocal, addDays, addMinutesLocal, dateRange, haversineKm, toLocal } from '../domain/time.ts';
 import { airportBuffer } from '../domain/reminders.ts';
 import { mapLimit, NotConfiguredError, explainFailure } from '../integrations/http.ts';
 import type { PlaceResult } from '../integrations/types.ts';
@@ -37,19 +40,22 @@ interface StopResearch {
   localDishes: { name: string; sourceUrl: string }[];
   retrievedAt: string;
   warnings: string[];
+  optionalNotes: string[];
+  seasonal: SeasonalContext;
 }
 
 function placeKey(p: PlaceResult) { return p.placeId; }
 
 async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile: Profile, exclude: Set<string>): Promise<StopResearch> {
+  const seasonal = await seasonalContext(stop.place,stop.arriveDate,stop.departDate);
   const near = { lat: stop.place.lat, lng: stop.place.lng, radiusM: 8000 };
   const city = stop.place.cityName ?? stop.place.name.replace(/\s*\([A-Z]{3}\)$/, '');
   const diet = profile.diet === 'none' ? '' : profile.diet;
-  const warnings: string[] = [];
+  const warnings: string[] = []; const optionalNotes:string[]=[];
   const q = async (query: string, includedType?: string, radiusM = 8000): Promise<PlaceResult[]> => {
     try { return (await ctx.providers.places.textSearch(query, { near: { ...near, radiusM }, includedType, max: 12, userId }))
       .filter((p) => (p.businessStatus ?? 'OPERATIONAL') === 'OPERATIONAL' && !exclude.has(p.placeId) && Number.isFinite(p.lat) && Number.isFinite(p.lng)); }
-    catch (e) { warnings.push(`Could not research ${query}. Retry to fill this category.`); await recordError(ctx, 'plan.category', e, { city, query }); return []; }
+    catch (e) { if(/hik|trail/i.test(query))optionalNotes.push('Optional hiking research was unavailable; the city itinerary uses the researched activities instead. Confirm trails separately if you want to add a hike.'); else warnings.push(`Could not research ${query}. Retry to fill this category.`); await recordError(ctx, 'plan.category', e, { city, query }); return []; }
   };
   const interests = (profile.interests ?? []).slice(0, 3);
   const [attractions, interestHits, indoor, breakfast, restaurants, hikes] = await Promise.all([
@@ -58,14 +64,14 @@ async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile
     q(`museum in ${city}`, 'museum'),
     q(`${diet || 'good'} breakfast cafe in ${city}`),
     q(`${diet || 'local'} restaurant in ${city}`, 'restaurant'),
-    profile.hikingExperience !== 'none' ? q(`hiking trail near ${city}`, 'hiking_area', 40000) : Promise.resolve([] as PlaceResult[]),
+    profile.hikingExperience !== 'none' && !(stop.place.lat>23.5 && ['11','12','01','02'].includes(stop.arriveDate.slice(5,7)) && !profile.interests.includes('hiking')) ? q(`hiking trail near ${city}`, 'hiking_area', 40000) : Promise.resolve([] as PlaceResult[]),
   ]);
   const uniq = (xs: PlaceResult[]) => { const seen = new Set<string>(); return xs.filter((x) => (seen.has(x.placeId) ? false : (seen.add(x.placeId), true))); };
   const r: StopResearch = {
     stop, attractions: uniq([...interestHits, ...attractions]).slice(0, 18), indoor: uniq(indoor).slice(0, 6), hikes: uniq(hikes).slice(0, 5),
     breakfast: uniq(breakfast).filter((p) => p.servesBreakfast !== false).slice(0, 6),
     restaurants: uniq(restaurants).filter((p) => diet ? p.servesVegetarianFood !== false : true).slice(0, 10),
-    sources: new Map(), localDishes: [], retrievedAt: new Date().toISOString(), warnings,
+    sources: new Map(), localDishes: [], retrievedAt: new Date().toISOString(), warnings, optionalNotes, seasonal,
   };
   // Web research is optional enrichment; failures reduce detail but never introduce invented facts.
   if (ctx.providers.research.configured()) {
@@ -114,7 +120,8 @@ async function aiSelect(ctx: AppContext, userId: string, r: StopResearch, dates:
   const payload = {
     task: 'Choose venues for each date using ONLY the candidate placeIds below. Facts (distance, elevation, prices, dishes, permits, closures) must come from the untrusted sources and cite the exact source URL; otherwise leave them null and explain in uncertainty. Use only dishes that appear in a source. Return JSON {days:[{date, activities:[{placeId,durationMinutes,outdoor,bookingRequired,why,uncertainty,admission:{text,sourceUrl}|null}], hikes:[{placeId,durationMinutes,why,facts:{distanceKm,elevationGainM,difficulty,permit,closures,access,equipment,sourceUrl},uncertainty}], breakfast:[placeId, alt placeId], lunch:[placeId, alt], dinner:[placeId, alt]}], restaurants:[{placeId, why, dishes:[{name, sourceUrl, evidence (<=20 words copied from source), labelled:"vegetarian"|"vegan"|null}]}], localDishes:[{name,note,sourceUrl}]}',
     traveller: { diet: profile.diet, allergies: profile.allergies, dietaryNotes: profile.dietaryNotes, pace: profile.pace, interests: profile.interests, hikingExperience: profile.hikingExperience, preferredDifficulty: profile.hikingDifficulty },
-    rules: ['Vary venues across days; never repeat an activity.', 'Keep each day geographically compact.', 'Hikes only if suitable for the traveller ability; do not treat a map listing as proof that a trail is open.', 'Do not choose outdoor plans on days whose weather is poor; the scheduler will also swap them.', `Max activities per day: ${profile.pace === 'relaxed' ? 2 : profile.pace === 'moderate' ? 3 : 4} (a hike counts as two).`],
+    seasonal: r.seasonal,
+    rules: ['Respect verified event dates and holiday closures. Prefer the seasonal reason for visiting over generic activities.', 'Vary venues across days; never repeat an activity.', 'Keep each day geographically compact.', 'Hikes only if suitable for the traveller ability; do not treat a map listing as proof that a trail is open.', 'Do not choose outdoor plans on days whose weather is poor; the scheduler will also swap them.', `Max activities per day: ${profile.pace === 'relaxed' ? 2 : profile.pace === 'moderate' ? 3 : 4} (a hike counts as two).`],
     dates: dates.map((d) => ({ date: d, weather: weather[d] ?? null })),
     candidates: { attractions: r.attractions.map(compactPlace), indoor: r.indoor.map(compactPlace), hikes: r.hikes.map(compactPlace), breakfast: r.breakfast.map(compactPlace), restaurants: r.restaurants.map(compactPlace) },
   };
@@ -177,6 +184,11 @@ function buildDay(date: string, stop: Stop, r: StopResearch, sel: AiPlan, dayPla
       uncertainty: [fUrl ? '' : 'Distance, elevation and current trail status could not be confirmed from an official source — check locally before setting out.', h.uncertainty, 'Check official trail notices for closures on the day.'].filter(Boolean).join(' '),
       sources: [placeSource(p, r.retrievedAt), ...src(fUrl)], retrievedAt: r.retrievedAt, daylightBufferMinutes: 60 });
   }
+  const season=r.seasonal;
+  if(season.verified && season.cathedralMarket && season.marketStart && season.marketEnd && date>=season.marketStart && date<=season.marketEnd){
+    const cathedral=r.attractions.find(p=>/cath[ée]drale|cathedral/i.test(p.name));
+    if(cathedral){const close=date===season.marketEnd?18*60:21*60; candidates.unshift({key:`christmas:${cathedral.placeId}`,priority:100,kind:'activity',title:'Strasbourg Christmas market — around the Cathedral',venue:venueFrom(cathedral),durationMinutes:90,outdoor:true,openWindows:[{open:date===season.marketStart?14*60:11*60+30,close}],bookingRequired:'no',why:'Prioritised for your December visit, using the official event dates.',uncertainty:'Check official same-day notices. Market food is not automatically vegetarian; ask about stock, sauces and cross-contamination.',sources:[placeSource(cathedral,r.retrievedAt),{url:season.sourceUrl!,title:'Official Strasbourg Christmas dates and hours',provider:'official_event',retrievedAt:season.retrievedAt},{url:'https://www.strasbourg.eu/en/web/noel/markets',title:'Official market locations — Cathedral Square',provider:'official_event',retrievedAt:season.retrievedAt}],retrievedAt:season.retrievedAt});}
+  }
   const indoorAlternatives: Candidate[] = r.indoor.filter((p) => !candidates.some((c) => c.key === p.placeId)).slice(0, 3).map((p) => ({
     key: p.placeId, kind: 'activity', title: p.name, venue: venueFrom(p), durationMinutes: 120, outdoor: false, openWindows: windowsForDate(p.weekdayDescriptions, date),
     bookingRequired: 'unknown', why: `Indoor alternative${p.summary ? `: ${p.summary}` : ''}.`, uncertainty: 'Admission price not confirmed by a current source.', sources: [placeSource(p, r.retrievedAt)], retrievedAt: r.retrievedAt,
@@ -219,11 +231,24 @@ function buildDay(date: string, stop: Stop, r: StopResearch, sel: AiPlan, dayPla
 }
 
 /** Arrival/departure constraints from the selected flight (real times) or labelled assumptions. */
-function travelConstraints(date: string, trip: Trip, stops: Stop[], flight: FlightOffer | null, profile: Profile): { c: Partial<DayInput>; notes: string[] } {
+function travelConstraints(date: string, trip: Trip, stops: Stop[], flight: FlightOffer | null, profile: Profile, journey: JourneyPreferences): { c: Partial<DayInput>; notes: string[] } {
   const notes: string[] = [];
   const c: Partial<DayInput> = {};
   const first = stops[0]; const last = stops[stops.length - 1];
-  if (date === trip.startDate) {
+  const advice=tripAdvice(trip,stops,journey,!!flight);const ground=advice.mode!=='flight';
+  if(ground){
+    const mode=advice.mode==='auto'?'chosen transport':advice.mode;
+    if(date===trip.startDate){
+      const dep=fromLocal(`${date}T${journey.departTime}`,trip.origin?.timeZone??profile.timeZone);
+      const arrival=toLocal(new Date(dep.getTime()+(advice.mode==='car'?(advice.estimatedDriveMinutes??300):360)*60000),first.place.timeZone??profile.timeZone);
+      c.availableFrom=arrival.slice(0,10)===date?arrival.slice(11,16):'23:59';
+      c.arrivalNote=`Travel by ${mode}: leave ${trip.origin?.cityName??trip.origin?.name??'home'} at ${journey.departTime}; estimated arrival ${arrival.slice(11,16)}. Planning assumption; confirm route, pickup time and actual schedule.`;
+      c.checkIn={time:'15:00',venue:null,title:`Check in at your ${first.place.name} accommodation`};
+    }
+    if(date===trip.endDate){c.availableUntil=journey.returnTime;c.departureNote=`Leave ${last.place.name} by ${journey.returnTime} for your ${mode} journey home (planning assumption; confirm rental return or departure schedule).`;c.checkOut={time:'11:00',venue:null,title:'Check out (confirm property deadline)'};}
+    notes.push(advice.mode==='car'?'Car timing uses a distance-based estimate including a break allowance; it is not live traffic. Allow additional time for rental collection, winter conditions and parking.':'Ground transport timing is provisional until dated tickets and transfers are confirmed.');
+  }
+  if (date === trip.startDate && !ground) {
     const seg = flight?.slices[0]?.segments.at(-1);
     if (seg) {
       const landLocal = toLocal(seg.arriveUtc, first.place.timeZone ?? seg.arriveTz).slice(0, 16);
@@ -241,7 +266,7 @@ function travelConstraints(date: string, trip: Trip, stops: Stop[], flight: Flig
     }
     c.checkIn = { time: '15:00', venue: null, title: `Check in at your ${first.place.name} accommodation` };
   }
-  if (date === trip.endDate) {
+  if (date === trip.endDate && !ground) {
     const seg = flight?.slices[1]?.segments[0];
     if (seg) {
       const depLocal = toLocal(seg.departUtc, last.place.timeZone ?? seg.departTz).slice(0, 16);
@@ -310,7 +335,8 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
     return;
   }
   const flightRow = await ctx.db.query<any>(`SELECT data FROM offers WHERE trip_id=$1 AND kind='flight' AND selected ORDER BY quoted_at DESC LIMIT 1`, [p.tripId]);
-  const flight: FlightOffer | null = flightRow.rows[0]?.data?.offer ?? null;
+  const journey=await journeyPreferences(ctx,p.tripId);
+  const flight: FlightOffer | null = ['auto','flight'].includes(journey.mode) ? flightRow.rows[0]?.data?.offer ?? null : null;
   const allDates = dateRange(trip.startDate!, trip.endDate!);
   const dates = p.date ? [p.date] : allDates;
   const byStop = new Map<string, string[]>();
@@ -351,9 +377,10 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
         const saved = await ctx.db.query<{status:string}>('SELECT status FROM itinerary_days WHERE trip_id=$1 AND day_date=$2',[p.tripId,date]);
         if (saved.rows[0]?.status === 'complete') { failures.push(`${date}: some research categories failed; kept your complete saved day`); continue; }
       }
-      const { c, notes } = travelConstraints(date, trip, stops, flight, profile);
+      const { c, notes } = travelConstraints(date, trip, stops, flight, profile, journey);
       const out = buildDay(date, stop, research, sel, sel.days.find((d) => d.date === date), profile, weather[date] ?? null, c, profile.pace);
-      out.notes.push(...notes);
+      out.notes.push(...notes,...new Set(research.optionalNotes),seasonalDayNote(research.seasonal,date),...research.seasonal.notes);
+      if(research.seasonal.sourceUrl)out.notes.push(`Seasonal source: ${research.seasonal.sourceUrl} (checked ${research.seasonal.retrievedAt})`);
       out.missing.push(...research.warnings);
       if (usedFallback) out.notes.push('Venues were selected from sourced listings without AI review; explanations are limited.');
       if (weather[date]?.kind === 'climate') out.notes.push('Weather shown is historical climate for this date, not a forecast.');
@@ -401,7 +428,7 @@ export async function rescheduleDay(ctx: AppContext, userId: string, tripId: str
     const meals: MealCandidate[] = items.filter((i) => ['breakfast', 'lunch', 'dinner'].includes(i.kind) && i.venue).map((i) => ({ meal: i.kind, venue: i.venue, openWindows: windowsForDate(i.venue.openingHours, dayDate), bookingRequired: i.booking_required, why: i.why, uncertainty: i.uncertainty, sources: toSrc(i.source_ids), retrievedAt: i.retrieved_at }));
     const stop = stopForDate(stops, dayDate);
     const flightRow = await q.query<any>(`SELECT data FROM offers WHERE trip_id=$1 AND kind='flight' AND selected ORDER BY quoted_at DESC LIMIT 1`, [tripId]);
-    const { c, notes } = travelConstraints(dayDate, trip, stops, flightRow.rows[0]?.data?.offer ?? null, profile);
+    const { c, notes } = travelConstraints(dayDate, trip, stops, flightRow.rows[0]?.data?.offer ?? null, profile, await journeyPreferences(ctx,tripId));
     const out = scheduleDay({ date: dayDate, timeZone: stop.place.timeZone ?? 'UTC', pace: change.pace ?? profile.pace, wakeTime: profile.wakeTime, prepMinutes: profile.prepMinutes, base: { lat: stop.place.lat, lng: stop.place.lng, name: stop.place.name }, candidates, indoorAlternatives: [], meals, weather: day.weather, ...c });
     out.notes.push(...notes);
     if (change.mustPlace && !out.items.some((x) => (x.venue?.placeId ?? x.title) === change.mustPlace)) {

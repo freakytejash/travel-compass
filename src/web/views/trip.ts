@@ -1,5 +1,5 @@
 // Trip workspace: stops & dates (autosave), destination ideas, flights, stays, flexible dates, itinerary, bookings, reminders.
-import { ApiError, get, patch, post, waitForSearch } from '../api.ts';
+import { ApiError, get, patch, post, put, waitForSearch } from '../api.ts';
 import { extLink, fmtDate, fmtDateTime, fmtMoney, h, hrs, replace, toast } from '../dom.ts';
 import { badge, errorBox, field, loading, placePicker } from '../components.ts';
 import { navigate } from '../app.ts';
@@ -7,6 +7,7 @@ import { bookingPanel } from './booking.ts';
 import { transportTab } from './transport.ts';
 import { bookTab } from './book.ts';
 import { carryList, dayCosts, dayRoutes, myMapsCsv } from '../../shared/dayGuide.ts';
+import { DEFAULT_JOURNEY } from '../../shared/tripAdvice.ts';
 import type { Place } from '../../shared/types.ts';
 
 type Tab = 'transport' | 'book' | 'plan' | 'discover' | 'flights' | 'stays' | 'flex' | 'bookings' | 'reminders';
@@ -25,7 +26,7 @@ export async function tripView(root: HTMLElement, id: string) {
   const renderHeader = () => {
     const t = detail.trip;
     replace(header, h('div', { class: 'trip-head' },
-      h('div', null, h('p', { class: 'eyebrow mono' }, `${t.origin?.iata ?? t.origin?.name ?? '—'} → ${detail.stops.map((s: any) => s.place.iata ?? s.place.name).join(' → ') || '?'}`),
+      h('div', null, h('p', { class: 'eyebrow mono' }, `${t.origin?.cityName ?? t.origin?.name ?? '—'} → ${detail.stops.map((s: any) => s.place.cityName ?? s.place.name).join(' → ') || '?'}`),
         h('h1', null, t.title), h('p', { class: 'mono' }, t.startDate ? `${fmtDate(t.startDate)} – ${fmtDate(t.endDate)} · ${t.adults} traveller${t.adults > 1 ? 's' : ''}${t.flexDays ? ` · ±${t.flexDays} days` : ''}` : 'Add dates to begin')),
       h('div', { class: 'head-actions' }, t.planMessage ? h('p', { class: `plan-msg ${t.planStatus}` }, t.planMessage) : null)));
   };
@@ -98,6 +99,20 @@ function stopsEditor(c: TabCtx) {
     h('p', { class: 'hint' }, 'Each stop starts on the day you leave the previous one, so every night is covered.'));
 }
 
+function smartTripPanel(c:TabCtx){
+  const advice=c.detail.travelAdvice,j=c.detail.journey??DEFAULT_JOURNEY,t=c.detail.trip;
+  const mode=h('select',{},...(['auto','car','train','bus','flight'] as const).map(m=>h('option',{value:m,selected:m===j.mode},m==='auto'?'Smart suggestion':m==='car'?'Car / rental car':m==='train'?'Train':m==='bus'?'Bus / coach':'Flight')));
+  const depart=h('input',{type:'time',value:j.departTime}),back=h('input',{type:'time',value:j.returnTime});
+  const seasonal=h('div',null,loading('Checking seasonal context and official dates…'));
+  void get(`/api/trips/${c.id}/seasonal`).then((items:any[])=>{if(c.alive())replace(seasonal,...items.map(s=>h('div',{class:'notice info'},h('strong',null,`${s.theme} · ${s.verified?'official dates checked':'dates need confirmation'}`),...s.notes.map((n:string)=>h('p',{class:'small'},n)),extLink(s.sourceUrl,'Official dates and access advice'),extLink(s.researchUrl,'Research seasonal events for these dates'))));}).catch(e=>{if(c.alive())replace(seasonal,h('p',{class:'hint'},'Seasonal research is unavailable. Verify official event dates before booking.'));});
+  const rentalOut=h('div');const rentalButton=h('button',{class:'secondary',on:{click:async()=>{rentalButton.disabled=true;replace(rentalOut,loading('Finding rental pickup branches near your origin…'));try{const r=await post(`/api/trips/${c.id}/rental-pickups`);if(c.alive())replace(rentalOut,h('p',{class:'hint'},r.note),h('p',{class:'small'},`Checked ${fmtDateTime(r.retrievedAt)}`),...r.locations.map((p:any)=>h('article',{class:'notice info'},h('strong',null,p.name),h('p',null,p.address),h('p',{class:'small'},`${p.distanceKm} km from origin${p.rating!==null?` · map rating ${p.rating}/5`:''}`),h('p',{class:'small'},`Published regular hours: ${p.hours}. Holiday hours need confirmation.`),extLink(p.website,'Check dated rental quote'),extLink(p.mapsUrl,'Pickup location / directions'))),r.locations.length?null:h('p',null,'No verified pickup locations returned. Use the map search below.'));}catch(e){if(c.alive())replace(rentalOut,errorBox(e));}finally{rentalButton.disabled=false;}}}},'Find live rental pickup locations');
+  return h('section',{class:'panel'},h('h2',null,'Smart trip briefing'),h('div',{class:'notice info'},h('strong',null,advice?.title??'Choose how to travel'),h('p',null,advice?.reason),h('p',{class:'hint'},advice?.note),h('a',{href:`/trips/${c.id}?tab=transport`},'Compare live group prices and journey times')),
+    h('div',{class:'grid3'},field('How will you travel?',mode),field('Leave origin (origin local time)',depart),field('Leave last destination (local time)',back)),
+    h('button',{class:'primary',on:{click:async()=>{try{await put(`/api/trips/${c.id}/journey`,{mode:mode.value,departTime:depart.value,returnTime:back.value});toast('Transport saved. Regenerate the itinerary to update travel times.');await c.refresh();}catch(e){toast((e as Error).message,'error');}}}},'Save travel preference'),
+    h('details',{open:advice?.mode==='car'},h('summary',null,'Car rental: where to collect and what to compare'),h('p',{class:'hint'},`Collect near ${t.origin?.cityName??t.origin?.name??'your origin'}, then compare city branches with airport branches. The live search uses one request from your existing allowance; no rental price is claimed without a dated quote.`),rentalButton,rentalOut,extLink(`https://www.google.com/maps/search/?${new URLSearchParams({api:'1',query:`car rental ${t.origin?.cityName??t.origin?.name??''}`})}`,'Search pickup branches on Maps'),extLink(`https://www.kayak.com/cars/${encodeURIComponent(t.origin?.cityName??t.origin?.name??'')}/${t.startDate}/${t.endDate}?sort=price_a`,'Compare rentals for these dates'),h('p',{class:'small'},'Include all rental days, fuel, tolls, parking, insurance, mileage and cross-border fees. Check licence eligibility, driver age, deposit/card requirements and Christmas pickup/return opening hours.')),
+    seasonal);
+}
+
 function planTab(c: TabCtx) {
   const t = c.detail.trip;
   const gen = h('button', { class: 'primary', disabled: t.planStatus === 'generating', on: { click: async () => {
@@ -105,7 +120,7 @@ function planTab(c: TabCtx) {
     try { await post(`/api/trips/${c.id}/plan`, {}); toast('Researching current venues — this takes a minute'); await c.refresh(); } catch (e) { toast((e as Error).message, 'error'); gen.disabled = false; }
   } } }, t.planStatus === 'failed' || t.planStatus === 'incomplete' ? 'Retry venue research' : c.detail.days.length ? 'Regenerate whole plan' : 'Generate plan');
   const days = c.detail.days.map((d: any) => dayCard(c, d));
-  replace(c.root, h('section', { class: 'panel' },
+  replace(c.root, smartTripPanel(c), h('section', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical daily guide, built from current sources.')), h('div', { class: 'row' }, gen,
       h('button', { class: 'secondary', disabled: !days.length || ['completed','cancelled'].includes(t.status), on: { click: async () => {
         try { const r = await post(`/api/trips/${c.id}/finalize`, {}); const ch = r.channel;
@@ -116,7 +131,7 @@ function planTab(c: TabCtx) {
       h('button', { class: 'secondary small', on: { click: async () => { try { const r = await get(`/api/trips/${c.id}/calendar`); downloadText(r.content, 'travel-compass.ics', 'text/calendar'); } catch (e) { toast((e as Error).message, 'error'); } } } }, '📅 Calendar + 15-minute alerts'),
       h('button', { class: 'ghost small', on: { click: () => downloadMap(c.detail.days) } }, '🗺 My Maps CSV'),
       h('button', { class: 'ghost small', on: { click: () => window.print() } }, 'Print itinerary')) : null,
-    !c.detail.offers.some((o: any) => o.kind === 'flight' && o.selected) ? h('p', { class: 'notice info' }, 'Tip: select a flight first so arrival and departure days use real flight times.') : null,
+    h('p',{class:'hint'},'Travel times follow your saved transport preference. Estimates remain provisional until routes, tickets or rental collection are confirmed.'),
     t.planStatus === 'generating' ? h('div', { class: 'notice info' }, loading('Researching venues, menus, hikes and weather…')) : null,
     days.length ? h('div', { class: 'days' }, ...days) : h('p', { class: 'empty' }, t.planStatus === 'failed' ? 'Venue research did not finish. Your route is saved. Use Retry venue research above.' : 'No itinerary yet.')), stopsEditor(c));
   if (t.planStatus === 'generating') void pollPlan(c);
