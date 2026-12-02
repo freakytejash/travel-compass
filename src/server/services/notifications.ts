@@ -1,3 +1,4 @@
+import { dayRoutes } from '../../shared/dayGuide.ts';
 // Reminders over WhatsApp (paid templates) or Telegram (free): verified opt-in, persistent scheduling, duplicate-send protection, delivery tracking, opt-out.
 import crypto from 'node:crypto';
 import type { AppContext } from '../context.ts';
@@ -75,20 +76,24 @@ export async function updateConsent(ctx: AppContext, userId: string, i: { optIn:
   }
 }
 
-async function cancelAll(ctx: AppContext, userId: string, kinds: string[] = ['pretrip_briefing', 'daily_schedule'], tripId?: string) {
+async function cancelAll(ctx: AppContext, userId: string, kinds: string[] = ['pretrip_briefing', 'daily_schedule', 'trip_finalized'], tripId?: string) {
   const r = await ctx.db.query<{ id: string; job_id: number | null }>(`UPDATE notifications SET status='cancelled', updated_at=now() WHERE user_id=$1 AND status='scheduled' AND kind = ANY($2::text[]) ${tripId ? 'AND trip_id=$3' : ''} RETURNING id, job_id`, tripId ? [userId, kinds, tripId] : [userId, kinds]);
   for (const n of r.rows) if (n.job_id) await ctx.jobs.cancel(n.job_id);
 }
 
-async function upsertScheduled(ctx: AppContext, userId: string, tripId: string, kind: 'pretrip_briefing' | 'daily_schedule', dedupe: string, at: Date, preview: string) {
+async function upsertScheduled(ctx: AppContext, userId: string, tripId: string, kind: 'pretrip_briefing' | 'daily_schedule' | 'trip_finalized', dedupe: string, at: Date, preview: string) {
   const r = await ctx.db.query<{ id: string; status: string; job_id: number | null }>(
     `INSERT INTO notifications(user_id, trip_id, kind, scheduled_for, dedupe_key, body_preview) VALUES ($1,$2,$3,$4,$5,$6)
      ON CONFLICT (dedupe_key) DO UPDATE SET scheduled_for=CASE WHEN notifications.status IN ('scheduled','cancelled') THEN EXCLUDED.scheduled_for ELSE notifications.scheduled_for END,
-       status=CASE WHEN notifications.status='cancelled' THEN 'scheduled' ELSE notifications.status END, body_preview=EXCLUDED.body_preview, updated_at=now()
+       status=CASE WHEN notifications.status='cancelled' THEN 'scheduled' ELSE notifications.status END, body_preview=CASE WHEN notifications.status IN ('scheduled','cancelled') THEN EXCLUDED.body_preview ELSE notifications.body_preview END, updated_at=now()
      RETURNING id, status, job_id`, [userId, tripId, kind, at, dedupe, preview]);
   const n = r.rows[0];
   if (n.status !== 'scheduled') return; // already sent/delivered: never send twice
-  const jobId = await ctx.jobs.enqueue('notify.send', { notificationId: n.id, userId, tripId }, { runAt: at, dedupeKey: `notify:${n.id}:${at.toISOString()}`, maxAttempts: 4 });
+  if (n.job_id) {
+    const old = (await ctx.db.query<{status:string;run_at:Date}>('SELECT status,run_at FROM jobs WHERE id=$1',[n.job_id])).rows[0];
+    if (old?.status === 'queued' && new Date(old.run_at).getTime() === at.getTime()) return;
+  }
+  const jobId = await ctx.jobs.enqueue('notify.send', { notificationId: n.id, userId, tripId }, { runAt: at, dedupeKey: `notify:${n.id}:${at.toISOString()}:${n.job_id ?? 'new'}`, maxAttempts: 4 });
   if (n.job_id && n.job_id !== jobId) await ctx.jobs.cancel(n.job_id);
   await ctx.db.query('UPDATE notifications SET job_id=$2 WHERE id=$1', [n.id, jobId]);
 }
@@ -99,12 +104,17 @@ export async function scheduleTripNotifications(ctx: AppContext, userId: string,
   const c = ch.rows[0];
   if (!c || !c.verified_at || !c.opted_in_at || c.opted_out_at) { await cancelAll(ctx, userId, undefined, tripId); return { scheduled: 0 }; }
   const trip = await getOwnedTrip(ctx, userId, tripId);
-  if (!trip.startDate || trip.status === 'cancelled') return { scheduled: 0 };
+  if (!trip.startDate || ['cancelled','completed'].includes(trip.status)) { await cancelAll(ctx, userId, undefined, tripId); return { scheduled: 0 }; }
   const profile = await getProfile(ctx, userId);
   const homeTz = profile.timeZone;
   const flight = await selectedFlight(ctx, tripId);
   const departUtc = flight?.slices[0]?.segments[0]?.departUtc ?? fromLocal(`${trip.startDate}T09:00`, homeTz).toISOString();
   let scheduled = 0;
+  const finalized = (await ctx.db.query('SELECT 1 FROM kv_state WHERE key=$1',[`trip_finalized:${tripId}`])).rows.length > 0;
+  if (finalized && ['planned','booked'].includes(trip.status) && ['callmebot','telegram'].includes(c.kind)) {
+    await upsertScheduled(ctx, userId, tripId, 'trip_finalized', notificationDedupeKey('finalized', tripId, 'v1'), ctx.now(), `Trip finalized: ${trip.title}`);
+    scheduled++;
+  } else await cancelAll(ctx, userId, ['trip_finalized'], tripId);
   if (c.pretrip_briefing) {
     const p = pretripSendAt(departUtc, homeTz, c.pretrip_time, ctx.now());
     if (!Number.isNaN(p.at.getTime())) { await upsertScheduled(ctx, userId, tripId, 'pretrip_briefing', notificationDedupeKey('pretrip', tripId, 'v1'), p.at, `Pre-trip briefing for ${trip.title}`); scheduled++; }
@@ -164,18 +174,31 @@ export async function buildPretripParams(ctx: AppContext, userId: string, tripId
   const weather = w ? `${w.kind === 'forecast' ? 'Forecast' : 'Typical (historical climate)'} ${w.tempMinC ?? '?'}–${w.tempMaxC ?? '?'}°C, ${w.precipitationProbability ?? '?'}% rain${(w.precipitationProbability ?? 0) >= 50 ? ' — pack a rain layer' : ''}` : 'Weather unavailable';
   const items = day1.filter((x) => x.kind && !['transfer', 'break', 'wake'].includes(x.kind)).map((x) => `${String(x.start_local).slice(11, 16)} ${x.title}`).join(' · ');
   const food = day1.filter((x) => ['breakfast', 'lunch', 'dinner'].includes(x.kind)).map((x) => `${x.kind}: ${x.venue?.name}${x.venue?.dishes?.length ? ` (${x.venue.dishes.filter((d: any) => d.dietStatus !== 'uncertain').map((d: any) => d.name).slice(0, 2).join(', ') || 'ask staff about options'})` : ''}`).join(' · ');
-  return [user?.display_name || 'traveller', stops.map((s) => s.place.name).join(' → '), oneLine(flightText), oneLine(checkin), wake, leave, oneLine(transfer), oneLine(stayText), oneLine(weather), oneLine(items || (day1[0]?.status ? 'Plan incomplete — open the app' : 'No plan generated yet')), oneLine(food || '—')];
+  return [user?.display_name || 'traveller', stops.map((s) => s.place.name).join(' → '), oneLine(flightText), oneLine(checkin), wake, leave, oneLine(transfer), oneLine(stayText), oneLine(weather), oneLine(items || (day1[0]?.status ? 'Plan incomplete — open the app' : 'No plan generated yet')), oneLine(food || '—'), notificationDirections(day1, ctx.cfg.appUrl, tripId)];
 }
 
 export async function buildDailyParams(ctx: AppContext, userId: string, tripId: string, date: string): Promise<string[] | null> {
   const user = (await ctx.db.query<any>('SELECT display_name FROM users WHERE id=$1', [userId])).rows[0];
-  const rows = (await ctx.db.query<any>(`SELECT d.weather, d.status, d.missing, s.place, i.kind, i.start_local, i.title FROM itinerary_days d JOIN trips t ON t.id=d.trip_id LEFT JOIN trip_stops s ON s.id=d.stop_id LEFT JOIN itinerary_items i ON i.day_id=d.id WHERE d.trip_id=$1 AND t.user_id=$2 AND d.day_date=$3 ORDER BY i.position`, [tripId, userId, date])).rows;
+  const rows = (await ctx.db.query<any>(`SELECT d.weather, d.status, d.missing, s.place, i.kind, i.start_local, i.title, i.venue FROM itinerary_days d JOIN trips t ON t.id=d.trip_id LEFT JOIN trip_stops s ON s.id=d.stop_id LEFT JOIN itinerary_items i ON i.day_id=d.id WHERE d.trip_id=$1 AND t.user_id=$2 AND d.day_date=$3 ORDER BY i.position`, [tripId, userId, date])).rows;
   if (!rows.length) return null;
   const w = rows[0].weather;
   const items = rows.filter((x) => x.kind && !['transfer', 'break'].includes(x.kind)).map((x) => `${String(x.start_local).slice(11, 16)} ${x.title}`).join(' · ');
   const weather = w ? `${w.kind === 'forecast' ? 'Forecast' : 'Typical'} ${w.tempMinC ?? '?'}–${w.tempMaxC ?? '?'}°C, ${w.precipitationProbability ?? '?'}% rain` : 'unavailable';
   const note = rows[0].status === 'complete' ? 'Plan complete. Check current opening hours, availability and vegetarian dishes before visiting.' : `Incomplete: ${(rows[0].missing ?? []).slice(0, 2).join('; ')}`;
-  return [user?.display_name || 'traveller', date, rows[0].place?.name ?? '', oneLine(items || '—', 900), oneLine(weather), oneLine(note)];
+  return [user?.display_name || 'traveller', date, rows[0].place?.name ?? '', oneLine(items || '—', 900), oneLine(weather), oneLine(note), notificationDirections(rows, ctx.cfg.appUrl, tripId)];
+}
+
+/** Keep complete directions URLs ahead of long schedules so channel length limits cannot cut them off. */
+export function notificationDirections(rows: { venue?: any }[], appUrl: string, tripId: string): string {
+  const links = dayRoutes(rows.map((r) => ({ venue: r.venue ?? null })) as any);
+  return [links[0] ? `Google Maps directions: ${links[0]}${links.length > 1 ? ' (first section; see the full plan for all sections)' : ''}` : 'Directions appear after named places are added to the itinerary.', `Full plan: ${appUrl}/trips/${tripId}?tab=plan`].join(' · ');
+}
+
+async function finalizedParams(ctx: AppContext, userId: string, tripId: string) {
+  const trip = await getOwnedTrip(ctx, userId, tripId);
+  if (!['planned','booked'].includes(trip.status)) return null;
+  const rows = (await ctx.db.query<any>('SELECT i.venue FROM itinerary_items i JOIN itinerary_days d ON d.id=i.day_id WHERE d.trip_id=$1 AND d.day_date=$2 ORDER BY i.position',[tripId,trip.startDate])).rows;
+  return [trip.title, `${trip.startDate} → ${trip.endDate}`, notificationDirections(rows,ctx.cfg.appUrl,tripId)];
 }
 
 /** Job handler. Guarantees at-most-once delivery attempts per notification row. */
@@ -203,7 +226,8 @@ export async function sendNotificationJob(ctx: AppContext, p: { notificationId: 
         await ctx.db.query(`UPDATE notifications SET status='cancelled', last_error='Recipient not opted in', updated_at=now() WHERE id=$1`, [n.id]);
         return;
       }
-      if (n.kind === 'pretrip_briefing') { template = t.pretrip; params = await buildPretripParams(ctx, n.user_id, n.trip_id, ch.share_booking_refs); }
+      if (n.kind === 'trip_finalized') { template = ''; params = await finalizedParams(ctx, n.user_id, n.trip_id); if (!params) { await ctx.db.query(`UPDATE notifications SET status='cancelled' WHERE id=$1`,[n.id]); return; } }
+      else if (n.kind === 'pretrip_briefing') { template = t.pretrip; params = await buildPretripParams(ctx, n.user_id, n.trip_id, ch.share_booking_refs); }
       else {
         template = t.daily;
         const tz = (await ctx.db.query<any>('SELECT time_zone FROM itinerary_days WHERE trip_id=$1 ORDER BY day_date', [n.trip_id])).rows;
@@ -228,6 +252,10 @@ export async function sendNotificationJob(ctx: AppContext, p: { notificationId: 
       await ctx.db.query(`UPDATE notifications SET status='delivered', provider_message_id=$2, status_updated_at=now(), last_error=NULL, body_preview=$3, updated_at=now() WHERE id=$1`, [n.id, t.messageId, text.slice(0, 500)]);
       return;
     }
+    if (n.kind === 'trip_finalized') throw new Error('Trip confirmation requires a connected CallMeBot or Telegram channel.');
+    // Keep the existing approved Meta template parameter count.
+    if (n.kind === 'pretrip_briefing' && params[11]) params = [...params.slice(0,10), `${params[11]} · ${params[10].slice(0,200)}`];
+    if (n.kind === 'daily_schedule' && params[6]) params = [...params.slice(0,5), `${params[6]} · ${params[5].slice(0,200)}`];
     const r = await ctx.providers.messenger.sendTemplate(ch.phone_e164, template, params, ctx.cfg.whatsapp.templateLanguage);
     await ctx.db.query(`UPDATE notifications SET status='sent', provider_message_id=$2, status_updated_at=now(), last_error=NULL, body_preview=$3, updated_at=now() WHERE id=$1`, [n.id, r.messageId, n.kind === 'phone_verification' ? 'Verification code' : params.join(' | ').slice(0, 500)]);
   } catch (e) {
@@ -269,10 +297,11 @@ export async function listNotifications(ctx: AppContext, userId: string, tripId?
 /** Text versions of the message templates (Telegram needs no template approval). */
 export function renderTemplate(kind: string, p: string[], channel: 'telegram' | 'callmebot' = 'telegram'): string {
   const stop = channel === 'telegram' ? 'Send /stop to stop reminders.' : 'Turn reminders off in Travel Compass → Reminders.';
+  if (kind === 'trip_finalized') return [`Your Travel Compass plan is finalized: ${p[0]}`, p[1], p[2], '', 'Your plan is ready. This does not confirm ticket or accommodation purchases.', stop].join('\n');
   if (kind === 'pretrip_briefing') return [
-    `Hi ${p[0]}, your trip (${p[1]}) starts tomorrow.`, '', `Flight: ${p[2]}`, `Check-in: ${p[3]}`, `Wake up ${p[4]}, leave home ${p[5]}.`, `Transfer: ${p[6]}`,
-    `Stay: ${p[7]}`, `Weather: ${p[8]}`, '', `Day 1: ${p[9]}`, `Food: ${p[10]}`, '', stop].join('\n');
-  if (kind === 'daily_schedule') return [`Good morning ${p[0]}! ${p[1]} in ${p[2]}:`, p[3].split(' · ').join('\n'), '', `Weather: ${p[4]}`, p[5], '', stop].join('\n');
+    `Hi ${p[0]}, your trip (${p[1]}) starts tomorrow.`, p[11] ?? '', '', `Flight: ${p[2]}`, `Check-in: ${p[3]}`, `Wake up ${p[4]}, leave home ${p[5]}.`, `Transfer: ${p[6]}`,
+    `Stay: ${p[7]}`, `Weather: ${p[8]}`, '', `Day 1: ${p[9]}`, `Food: ${p[10]}`, '', stop].join('\n').slice(0,3400);
+  if (kind === 'daily_schedule') return [`Good morning ${p[0]}! ${p[1]} in ${p[2]}:`, p[6] ?? '', p[3].split(' · ').join('\n'), '', `Weather: ${p[4]}`, p[5], '', stop].join('\n');
   return p.join('\n');
 }
 

@@ -4,12 +4,13 @@ import { extLink, fmtDate, fmtDateTime, fmtMoney, h, hrs, replace, toast } from 
 import { badge, errorBox, field, loading, placePicker } from '../components.ts';
 import { navigate } from '../app.ts';
 import { bookingPanel } from './booking.ts';
+import { transportTab } from './transport.ts';
 import { bookTab } from './book.ts';
 import { carryList, dayCosts, dayRoutes, myMapsCsv } from '../../shared/dayGuide.ts';
 import type { Place } from '../../shared/types.ts';
 
-type Tab = 'book' | 'plan' | 'discover' | 'flights' | 'stays' | 'flex' | 'bookings' | 'reminders';
-const TABS: [Tab, string][] = [['book', 'Book everything'], ['plan', 'Itinerary'], ['discover', 'Destinations'], ['flights', 'Flights'], ['stays', 'Stays'], ['flex', 'Flexible dates'], ['bookings', 'Bookings'], ['reminders', 'Reminders']];
+type Tab = 'transport' | 'book' | 'plan' | 'discover' | 'flights' | 'stays' | 'flex' | 'bookings' | 'reminders';
+const TABS: [Tab, string][] = [['book', 'Book everything'], ['plan', 'Itinerary'], ['discover', 'Destinations'], ['transport', 'Transport'], ['flights', 'Flights'], ['stays', 'Stays'], ['flex', 'Flexible dates'], ['bookings', 'Bookings'], ['reminders', 'Reminders']];
 
 export async function tripView(root: HTMLElement, id: string) {
   const q = new URLSearchParams(location.search);
@@ -35,7 +36,7 @@ export async function tripView(root: HTMLElement, id: string) {
     // Each render gets a generation; background polling from an older render (other tab, page left) stops itself.
     const mine = ++gen;
     const ctx = { id, detail, refresh, root: body, alive: () => mine === gen && body.isConnected };
-    const map: Record<Tab, (c: typeof ctx) => void> = { book: (x) => bookTab(x), plan: planTab, discover: discoverTab, flights: flightsTab, stays: staysTab, flex: flexTab, bookings: bookingsTab, reminders: remindersTab };
+    const map: Record<Tab, (c: typeof ctx) => void> = { transport: (x) => transportTab(x), book: (x) => bookTab(x), plan: planTab, discover: discoverTab, flights: flightsTab, stays: staysTab, flex: flexTab, bookings: bookingsTab, reminders: remindersTab };
     replace(body, loading()); map[tab](ctx);
   };
   replace(root, h('div', { class: 'page wide' }, header, tabs, body));
@@ -105,7 +106,12 @@ function planTab(c: TabCtx) {
   } } }, c.detail.days.length ? 'Regenerate whole plan' : 'Generate plan');
   const days = c.detail.days.map((d: any) => dayCard(c, d));
   replace(c.root, stopsEditor(c), h('section', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical daily guide, built from current sources.')), gen),
+    h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical daily guide, built from current sources.')), h('div', { class: 'row' }, gen,
+      h('button', { class: 'secondary', disabled: !days.length || ['completed','cancelled'].includes(t.status), on: { click: async () => {
+        try { const r = await post(`/api/trips/${c.id}/finalize`, {}); const ch = r.channel;
+          toast(ch?.verified && ch?.optedIn && ['callmebot','telegram'].includes(ch.kind) ? 'Plan finalized — confirmation queued and reminders scheduled' : 'Plan finalized. Connect and enable WhatsApp or Telegram in Reminders to receive messages.'); await c.refresh();
+        } catch(e) { toast((e as Error).message, 'error'); }
+      } } }, c.detail.finalizedAt ? 'Finalized · check reminders' : 'Finalize plan & schedule reminders'))),
     days.length ? h('div', { class: 'row day-tools' },
       h('button', { class: 'secondary small', on: { click: async () => { try { const r = await get(`/api/trips/${c.id}/calendar`); downloadText(r.content, 'travel-compass.ics', 'text/calendar'); } catch (e) { toast((e as Error).message, 'error'); } } } }, '📅 Calendar + 15-minute alerts'),
       h('button', { class: 'ghost small', on: { click: () => downloadMap(c.detail.days) } }, '🗺 My Maps CSV'),
@@ -338,7 +344,7 @@ async function remindersTab(c: TabCtx) {
     const label: Record<string, [string, 'ok' | 'warn' | 'bad' | 'info' | 'muted']> = { scheduled: ['Scheduled', 'info'], sending: ['Sending', 'info'], sent: [ch.kind === 'callmebot' ? 'Sent to gateway (no delivery receipts)' : ch.kind === 'telegram' ? 'Accepted by Telegram' : 'Sent (awaiting delivery receipt)', 'info'], delivered: ['Delivered', 'ok'], read: ['Read', 'ok'], failed: ['Failed', 'bad'], cancelled: ['Cancelled', 'muted'] };
     replace(c.root, h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', null, 'Reminders'), h('a', { class: 'button ghost small', href: '/notifications' }, 'Settings')),
       !ch.available ? h('p', { class: 'notice info' }, 'Automatic WhatsApp reminders are not available yet.') : !ch.optedIn ? h('p', { class: 'notice info' }, 'Reminders are off. Verify your number and opt in under Settings.') : null,
-      list.length ? h('ul', { class: 'list' }, ...list.map((n: any) => h('li', null, h('strong', null, n.kind === 'pretrip_briefing' ? 'Pre-trip briefing' : 'Daily schedule'), ` · ${fmtDateTime(n.scheduledFor)} `, badge(...(label[n.status] ?? [n.status, 'muted'])), n.lastError && n.status !== 'delivered' ? h('span', { class: 'small muted' }, ` ${n.lastError}`) : null)))
+      list.length ? h('ul', { class: 'list' }, ...list.map((n: any) => h('li', null, h('strong', null, n.kind === 'trip_finalized' ? 'Trip finalized confirmation' : n.kind === 'pretrip_briefing' ? 'Pre-trip briefing' : 'Daily schedule'), ` · ${fmtDateTime(n.scheduledFor)} `, badge(...(label[n.status] ?? [n.status, 'muted'])), n.lastError && n.status !== 'delivered' ? h('span', { class: 'small muted' }, ` ${n.lastError}`) : null)))
         : h('p', { class: 'empty' }, 'No reminders scheduled for this trip.')));
   } catch (e) { replace(c.root, errorBox(e)); }
 }

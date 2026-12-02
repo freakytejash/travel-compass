@@ -45,6 +45,23 @@ test('connect own WhatsApp via CallMeBot: rejected key, code check, encrypted ke
   assert.equal(ch.kind, 'callmebot'); assert.equal(ch.optedIn, true);
 });
 
+test('finalizing a trip queues exactly one WhatsApp confirmation with Maps directions', async () => {
+  await c.post(`/api/trips/${tripId}/plan`, {}); await h.worker.drain();
+  assert.ok(!sent.some((m) => m.text.includes('plan is finalized')), 'generating a plan does not finalize it');
+  const before = sent.length;
+  const result = await c.post(`/api/trips/${tripId}/finalize`, {});
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  await h.worker.drain();
+  const confirmation = sent.slice(before).find((m) => m.text.includes('plan is finalized'));
+  assert.ok(confirmation, 'finalization confirmation is sent through CallMeBot');
+  assert.match(confirmation.text, /https:\/\/www.google.com\/maps\/dir\//);
+  assert.ok(confirmation.text.includes(`/trips/${tripId}?tab=plan`));
+  const n = (await c.get(`/api/trips/${tripId}/notifications`)).body.find((x: any) => x.kind === 'trip_finalized');
+  assert.equal(n.status, 'sent', 'gateway acceptance is not a delivery receipt');
+  const after = sent.length; await c.post(`/api/trips/${tripId}/finalize`, {}); await h.worker.drain();
+  assert.equal(sent.length, after, 'finalizing twice does not send two confirmations');
+});
+
 test('scheduled briefing goes to WhatsApp and is marked sent (no fake delivery receipt)', async () => {
   const before = sent.length;
   h.clock.now = new Date('2027-03-09T17:01:00Z');
@@ -60,4 +77,18 @@ test('scheduled briefing goes to WhatsApp and is marked sent (no fake delivery r
   await c.put('/api/notifications/consent', { optIn: false });
   const after = (await c.get(`/api/trips/${tripId}/notifications`)).body;
   assert.ok(after.filter((x: any) => x.kind === 'daily_schedule').every((x: any) => x.status === 'cancelled'));
+});
+
+
+test('daily WhatsApp carries directions; cancelling the trip cancels pending reminders', async () => {
+  await c.put('/api/notifications/consent', { optIn: true });
+  h.clock.now = new Date('2027-03-10T07:31:00Z');
+  await h.worker.drain();
+  const daily = sent.find((m) => m.text.includes('Good morning'));
+  assert.ok(daily, 'daily schedule sent');
+  assert.match(daily.text, /https:\/\/www.google.com\/maps\/dir\//);
+  const t = (await c.get(`/api/trips/${tripId}`)).body.trip;
+  assert.equal((await c.patch(`/api/trips/${tripId}`, { version: t.version, changes: { status: 'cancelled' } })).status, 200);
+  const list = (await c.get(`/api/trips/${tripId}/notifications`)).body;
+  assert.ok(!list.some((n: any) => n.status === 'scheduled'), 'no pending reminder after cancellation');
 });

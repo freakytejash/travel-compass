@@ -38,6 +38,7 @@ export async function bookTab(c: { id: string; detail: any; refresh: () => Promi
     for (const it of plan.items) bySection.set(it.section, [...(bySection.get(it.section) ?? []), it]);
     replace(root,
       h('section', { class: 'panel book-summary' },
+        h('p', { class: 'notice info' }, 'Compare every way to travel first: ', h('a', { href: `/trips/${c.id}?tab=transport` }, 'Flights, trains, buses and cars')),
         h('div', { class: 'page-head' }, h('h2', null, 'Everything to book'), running ? badge('Searching live prices…', 'info') : null),
         h('p', null, `${plan.counts.toBook} to book · ${plan.counts.booked} booked`),
         plan.totals.recommended ? h('p', { class: 'small' }, `Flights + stays: about ${fmtMoney(plan.totals.recommended, plan.totals.currency)} (best value) or ${fmtMoney(plan.totals.cheapest, plan.totals.currency)} (cheapest). ${plan.totals.note}`) : null,

@@ -101,6 +101,7 @@ export async function deleteTrip(ctx: AppContext, userId: string, tripId: string
   await ctx.db.query(`UPDATE notifications SET status='cancelled', updated_at=now() WHERE trip_id=$1 AND status='scheduled'`, [tripId]);
   await ctx.db.query(`UPDATE jobs SET status='cancelled' WHERE status='queued' AND payload->>'tripId'=$1`, [tripId]);
   await ctx.db.query('DELETE FROM trips WHERE id=$1 AND user_id=$2', [tripId, userId]);
+  await ctx.db.query('DELETE FROM kv_state WHERE key=$1',[`trip_finalized:${tripId}`]);
 }
 
 export async function getTripDetail(ctx: AppContext, userId: string, tripId: string) {
@@ -112,8 +113,9 @@ export async function getTripDetail(ctx: AppContext, userId: string, tripId: str
   const srcById = new Map(sources.map((s) => [s.id, { url: s.url, title: s.title, provider: s.provider, retrievedAt: s.retrieved_at }]));
   const offers = (await ctx.db.query<any>(`SELECT * FROM offers WHERE trip_id=$1 AND (role IS NOT NULL OR selected) ORDER BY kind, quoted_at DESC`, [tripId])).rows;
   const reservations = (await ctx.db.query<any>('SELECT * FROM reservations WHERE trip_id=$1 AND user_id=$2 ORDER BY start_at NULLS LAST', [tripId, userId])).rows;
+  const finalized = (await ctx.db.query<{value:{at:string}}>('SELECT value FROM kv_state WHERE key=$1',[`trip_finalized:${tripId}`])).rows[0];
   return {
-    trip, stops,
+    trip, stops, finalizedAt: finalized?.value.at ?? null,
     days: days.map((d) => ({
       id: d.id, date: d.day_date, stopId: d.stop_id, timeZone: d.time_zone, status: d.status, missing: d.missing, notes: d.notes, weather: d.weather, generatedAt: d.generated_at, version: d.version,
       items: items.filter((i) => i.day_id === d.id).map((i) => ({

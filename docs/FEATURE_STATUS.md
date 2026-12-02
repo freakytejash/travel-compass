@@ -16,6 +16,14 @@ Categories:
 
 The admin page (`/admin`) shows the same information at runtime and marks an integration "verified live" only after this deployment records a successful call.
 
+## Transport and reminders update — 2026-12-02
+
+- Transport compares date-specific flights, train, bus and driving routes for outbound, inter-stop and return legs. Searches use the configured SerpApi allowance and a 30-minute cache. Transit fares are indicative, not confirmed ticket inventory. Driving cost requires the traveller's explicit fuel, parking, toll and rental assumptions; no live car-rental quote is claimed. Missing fares and different currencies are excluded from cheapest-price ranking.
+- Finalize plan schedules a one-time confirmation on connected, verified, opted-in CallMeBot or Telegram channels. It does not purchase bookings. Pre-trip and daily messages include complete Google Maps route links plus the full itinerary link; long routes link to their first section with remaining sections in the app.
+- Trip cancellation cancels pending reminders. Re-enabling reminders recreates cancelled jobs correctly. Repeated finalization does not resend a successful confirmation.
+- Build and all 113 automated tests pass, including PostgreSQL-backed scheduling and mocked gateway checks. Real WhatsApp receipt has not been verified. CallMeBot gateway acceptance is labelled sent, not delivered. The free Render instance can sleep and delay scheduled jobs; exact-time delivery is not guaranteed.
+- Brevo verification and password-reset emails were confirmed in the account inbox during this session; the older awaiting-credentials rows below are historical implementation notes.
+
 ## Accounts and data
 
 | Feature | Status |

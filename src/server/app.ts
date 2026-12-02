@@ -17,6 +17,7 @@ import * as reservations from './services/reservations.ts';
 import * as notifications from './services/notifications.ts';
 import * as admin from './services/admin.ts';
 import * as ideas from './services/ideas.ts';
+import { compareTransport, transportLegs } from './services/transport.ts';
 import { tripCalendar } from './domain/calendar.ts';
 import { selfTest } from './services/selftest.ts';
 import { bookingPlan } from './services/bookAll.ts';
@@ -149,6 +150,22 @@ export function createApp(ctx: AppContext) {
   // ---------- trips ----------
   r.get('/api/trips', async (c) => trips.listTrips(ctx, c.user!.id), { auth: 'user' });
   r.post('/api/trips', async (c) => trips.createTrip(ctx, c.user!.id, tripSchema.parse(c.body)), { auth: 'user' });
+  r.post('/api/trips/:id/finalize', async (c) => {
+    const detail = await trips.getTripDetail(ctx, c.user!.id, c.params.id);
+    if (detail.trip.endDate && detail.trip.endDate < ctx.now().toISOString().slice(0,10)) throw new HttpError(400, 'invalid_input', 'This trip has already ended.');
+    if (!detail.days.length) throw new HttpError(400, 'plan_missing', 'Generate an itinerary before finalizing the trip.');
+    if (['completed','cancelled'].includes(detail.trip.status)) throw new HttpError(400, 'invalid_input', 'This trip is completed or cancelled.');
+    if (detail.trip.status === 'draft') await trips.updateTrip(ctx, c.user!.id, c.params.id, detail.trip.version, { status: 'planned' });
+    await ctx.db.query(`INSERT INTO kv_state(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, [`trip_finalized:${c.params.id}`, { at: ctx.now().toISOString() }]);
+    await notifications.scheduleTripNotifications(ctx, c.user!.id, c.params.id);
+    const channel = await notifications.getChannel(ctx, c.user!.id);
+    return { ok: true, channel };
+  }, { auth: 'user' });
+  r.get('/api/trips/:id/transport', (c) => transportLegs(ctx, c.user!.id, c.params.id), { auth: 'user' });
+  r.post('/api/trips/:id/transport', (c) => {
+    const b = v.object({ legIndex: v.number({ int: true, min: 0, max: 30 }), time: v.time() }).parse(c.body);
+    return compareTransport(ctx, c.user!.id, c.params.id, b.legIndex, b.time);
+  }, { auth: 'user', rate: 'expensive' });
   r.get('/api/trips/:id/calendar', async (c) => {
     const detail = await trips.getTripDetail(ctx, c.user!.id, c.params.id);
     return { content: tripCalendar(detail.trip.id, detail.days, ctx.now()) };
@@ -156,7 +173,9 @@ export function createApp(ctx: AppContext) {
   r.get('/api/trips/:id', async (c) => trips.getTripDetail(ctx, c.user!.id, c.params.id), { auth: 'user' });
   r.patch('/api/trips/:id', async (c) => {
     const b = v.object({ version: v.number({ int: true, min: 1 }), changes: tripSchema }).parse(c.body);
-    return trips.updateTrip(ctx, c.user!.id, c.params.id, b.version, b.changes);
+    const updated = await trips.updateTrip(ctx, c.user!.id, c.params.id, b.version, b.changes);
+    await notifications.scheduleTripNotifications(ctx, c.user!.id, c.params.id);
+    return updated;
   }, { auth: 'user' });
   r.delete('/api/trips/:id', async (c) => { await trips.deleteTrip(ctx, c.user!.id, c.params.id); return { ok: true }; }, { auth: 'user' });
   r.post('/api/trips/:id/searches', async (c) => {
