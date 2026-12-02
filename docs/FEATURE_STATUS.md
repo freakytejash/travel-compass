@@ -16,6 +16,12 @@ Categories:
 
 The admin page (`/admin`) shows the same information at runtime and marks an integration "verified live" only after this deployment records a successful call.
 
+## Itinerary recovery fix — 2026-12-02
+
+Production venue-source failures stopped Strasbourg and Prague generation. The default Overpass instance is now Private.coffee; requests are bounded and can fail over to another public instance. When map requests fail, named and geolocated Wikivoyage listings provide a cached, attributed fallback without using an AI model to invent venues. Listing hours, prices, dietary suitability and trail status remain unconfirmed unless the source explicitly supports them. Source retrieval is current; community listing edits can be older and are labelled. Live local Strasbourg checks returned the cathedral, Palais des Rohan, Barrage Vauban and other named listings.
+
+Research categories now fail independently: available venues can form an incomplete new itinerary while missing categories are shown explicitly. Complete saved days survive partial research outages. The itinerary and retry controls appear above the route editor, and starting generation immediately displays its running state. Build and 119 automated tests passed, including map failover, travel-guide parsing, source caching and partial-generation recovery. The customer's failed trip still needs Retry venue research; no authenticated production regeneration was performed in this check.
+
 ## City suggestions fix — 2026-12-02
 
 Production Photon search failures were confirmed in Render logs. City lookup now falls back to Open-Meteo's GeoNames geocoding, with source coordinates, country and time zone; nearby airports remain based on OurAirports. Airport download and time-zone requests are bounded, and exact IATA searches skip unnecessary city lookup. The dropdown shows loading, no-results and failure messages, discards stale responses, and clears stale selections on edits. Strict build and all 114 tests pass. A real-provider local search returned Brussels, Belgium and other disambiguated Brussels matches when Photon timed out. No new keys or paid services were enabled. Free public provider terms and availability still apply.

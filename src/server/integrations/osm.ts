@@ -1,7 +1,8 @@
 // Free venue data from OpenStreetMap via the Overpass API (no key). Opening hours are converted from OSM syntax;
 // anything we cannot parse safely is reported as unknown rather than guessed. Data © OpenStreetMap contributors (ODbL).
-import { requestJson } from './http.ts';
+import { ProviderError, requestJson } from './http.ts';
 import type { PlaceResult, PlacesProvider } from './types.ts';
+import { WikivoyagePlaces } from './wikivoyagePlaces.ts';
 import { haversineKm } from '../domain/time.ts';
 
 const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -113,19 +114,31 @@ function notability(p: PlaceResult, t: Record<string, string>, veg: boolean) {
 
 export class OsmPlaces implements PlacesProvider {
   name = 'openstreetmap';
-  private url: string; private ua: string;
+  private url: string; private ua: string; private fallback: WikivoyagePlaces;
   private cache = new Map<string, { at: number; data: Promise<OsmElement[]> }>();
-  constructor(overpassUrl: string, userAgent: string) { this.url = overpassUrl; this.ua = userAgent; }
+  constructor(overpassUrl: string, userAgent: string) { this.url = overpassUrl.includes('overpass-api.de/') ? 'https://overpass.private.coffee/api/interpreter' : overpassUrl; this.ua = userAgent; this.fallback = new WikivoyagePlaces(userAgent); }
   configured() { return true; }
 
   private fetchCategory(cat: Category, lat: number, lng: number, userId?: string | null): Promise<OsmElement[]> {
     const key = `${cat}:${lat.toFixed(2)},${lng.toFixed(2)}`;
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.data;
-    const data = requestJson<{ elements: OsmElement[] }>(this.url, {
-      provider: 'overpass', operation: `venues.${cat}`, method: 'POST', idempotent: true, retries: 2, timeoutMs: 40000, userId,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': this.ua }, body: new URLSearchParams({ data: query(cat, lat, lng) }),
-    }).then((r) => r.elements ?? []);
+    const data = (async () => {
+      // Independent public instances; no retries against an unavailable host.
+      const endpoints = [...new Set([this.url, 'https://overpass.private.coffee/api/interpreter', 'https://maps.vk.com/osm/tools/overpass/api/interpreter'])];
+      let last: unknown;
+      for (const endpoint of endpoints) {
+        try {
+          const r = await requestJson<{ elements?: OsmElement[]; remark?: string }>(endpoint, {
+            provider: 'overpass', operation: `venues.${cat}`, method: 'POST', idempotent: true, retries: 0, timeoutMs: 18000, userId,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': this.ua }, body: new URLSearchParams({ data: query(cat, lat, lng).replace(/\[timeout:\d+\]/, '[timeout:15]') }),
+          });
+          if (r.remark || !Array.isArray(r.elements)) throw new ProviderError('overpass', 'Incomplete venue response', 200, true);
+          return r.elements;
+        } catch (e) { last = e; }
+      }
+      throw last;
+    })();
     this.cache.set(key, { at: Date.now(), data });
     if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
     data.catch(() => this.cache.delete(key));
@@ -136,7 +149,9 @@ export class OsmPlaces implements PlacesProvider {
     const near = opts.near ?? null;
     if (!near) return [];
     const c = classify(q);
-    const elements = await this.fetchCategory(c.cat, near.lat, near.lng, opts.userId);
+    let elements: OsmElement[];
+    try { elements = await this.fetchCategory(c.cat, near.lat, near.lng, opts.userId); }
+    catch (e) { const other = await this.fallback.textSearch(q, opts).catch(() => []); if (other.length) return other; throw e; }
     const scored = elements.filter((e) => c.filter(e.tags ?? {})).map((e) => ({ e, p: osmElementToPlace(e) })).filter((x) => x.p && x.p.businessStatus === 'OPERATIONAL') as { e: OsmElement; p: PlaceResult }[];
     return scored.map((x) => ({ ...x, s: notability(x.p, x.e.tags ?? {}, c.vegetarian) - haversineKm(near, x.p) / 3 }))
       .sort((a, b) => b.s - a.s).slice(0, opts.max ?? 12).map((x) => x.p);

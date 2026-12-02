@@ -51,7 +51,7 @@ export function loadConfig() {
     // ---- Free providers ----
     serpapi: { apiKey: str('SERPAPI_API_KEY'), monthlyLimit: num('SERPAPI_MONTHLY_LIMIT', 240), gl: str('SERPAPI_COUNTRY', 'be')! },
     openai: { baseUrl: str('AI_BASE_URL'), apiKey: str('AI_API_KEY'), model: str('AI_MODEL', 'llama-3.3-70b-versatile')! },
-    geo: { photonUrl: str('PHOTON_URL', 'https://photon.komoot.io')!, overpassUrl: str('OVERPASS_URL', 'https://overpass-api.de/api/interpreter')!,
+    geo: { photonUrl: str('PHOTON_URL', 'https://photon.komoot.io')!, overpassUrl: str('OVERPASS_URL', 'https://overpass.private.coffee/api/interpreter')!,
       airportsUrl: str('AIRPORTS_CSV_URL', 'https://davidmegginson.github.io/ourairports-data/airports.csv')!, dataDir: str('DATA_DIR', './data')! },
     telegram: { token: str('TELEGRAM_BOT_TOKEN'), username: str('TELEGRAM_BOT_USERNAME'), webhookSecret: str('TELEGRAM_WEBHOOK_SECRET', str('TELEGRAM_BOT_TOKEN') && str('TOKEN_ENCRYPTION_KEY') ? createHash('sha256').update(`${str('TELEGRAM_BOT_TOKEN')}|${str('TOKEN_ENCRYPTION_KEY')}`).digest('hex').slice(0, 48) : undefined), mode: (str('TELEGRAM_MODE', 'polling') as 'polling' | 'webhook') },
     userAgent: `TravelCompass/1.0 (+${appUrl})`,

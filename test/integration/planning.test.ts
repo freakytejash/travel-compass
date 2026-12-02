@@ -218,3 +218,16 @@ test('calendar export contains alarms and never exposes another customer’s tri
   assert.equal((await other.get(`/api/trips/${tripId}/calendar`)).status, 404);
   assert.equal((await h.client().get(`/api/trips/${tripId}/calendar`)).status, 401);
 });
+
+test('one failed research category saves a visibly incomplete new plan with the available venues', async () => {
+  const original = h.mocks.places.textSearch.bind(h.mocks.places);
+  h.mocks.places.textSearch = async (q, opts) => { if(q.includes('breakfast')) throw new Error('cafes temporarily unavailable'); return original(q,opts); };
+  try {
+    const id=(await c.post('/api/trips',{title:'Partial research',origin:PLACES.BRU,startDate:'2027-04-10',endDate:'2027-04-12',stops:[{place:PLACES.BCN,arriveDate:'2027-04-10',departDate:'2027-04-12'}]})).body.id;
+    await c.post(`/api/trips/${id}/plan`,{});await h.worker.drain();
+    const d=(await c.get(`/api/trips/${id}`)).body;
+    assert.equal(d.trip.planStatus,'incomplete');assert.equal(d.days.length,3);
+    assert.ok(d.days.some((day:any)=>day.items.some((i:any)=>i.venue)),'available named venues survive');
+    assert.ok(d.days.every((day:any)=>day.missing.some((m:string)=>m.includes('breakfast'))),'failed category is explicit');
+  } finally { h.mocks.places.textSearch=original; }
+});

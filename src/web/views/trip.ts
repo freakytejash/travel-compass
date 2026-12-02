@@ -102,10 +102,10 @@ function planTab(c: TabCtx) {
   const t = c.detail.trip;
   const gen = h('button', { class: 'primary', disabled: t.planStatus === 'generating', on: { click: async () => {
     gen.disabled = true;
-    try { await post(`/api/trips/${c.id}/plan`, {}); toast('Researching current venues — this takes a minute'); await pollPlan(c); } catch (e) { toast((e as Error).message, 'error'); gen.disabled = false; }
-  } } }, c.detail.days.length ? 'Regenerate whole plan' : 'Generate plan');
+    try { await post(`/api/trips/${c.id}/plan`, {}); toast('Researching current venues — this takes a minute'); await c.refresh(); } catch (e) { toast((e as Error).message, 'error'); gen.disabled = false; }
+  } } }, t.planStatus === 'failed' || t.planStatus === 'incomplete' ? 'Retry venue research' : c.detail.days.length ? 'Regenerate whole plan' : 'Generate plan');
   const days = c.detail.days.map((d: any) => dayCard(c, d));
-  replace(c.root, stopsEditor(c), h('section', { class: 'panel' },
+  replace(c.root, h('section', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical daily guide, built from current sources.')), h('div', { class: 'row' }, gen,
       h('button', { class: 'secondary', disabled: !days.length || ['completed','cancelled'].includes(t.status), on: { click: async () => {
         try { const r = await post(`/api/trips/${c.id}/finalize`, {}); const ch = r.channel;
@@ -118,17 +118,20 @@ function planTab(c: TabCtx) {
       h('button', { class: 'ghost small', on: { click: () => window.print() } }, 'Print itinerary')) : null,
     !c.detail.offers.some((o: any) => o.kind === 'flight' && o.selected) ? h('p', { class: 'notice info' }, 'Tip: select a flight first so arrival and departure days use real flight times.') : null,
     t.planStatus === 'generating' ? h('div', { class: 'notice info' }, loading('Researching venues, menus, hikes and weather…')) : null,
-    days.length ? h('div', { class: 'days' }, ...days) : h('p', { class: 'empty' }, 'No itinerary yet.')));
+    days.length ? h('div', { class: 'days' }, ...days) : h('p', { class: 'empty' }, t.planStatus === 'failed' ? 'Venue research did not finish. Your route is saved. Use Retry venue research above.' : 'No itinerary yet.')), stopsEditor(c));
   if (t.planStatus === 'generating') void pollPlan(c);
 }
 
 async function pollPlan(c: TabCtx) {
+  try {
   for (let i = 0; i < 100; i++) {
     await new Promise((r) => setTimeout(r, 3000));
     if (!c.alive()) return;
     const d = await get(`/api/trips/${c.id}`);
     if (d.trip.planStatus !== 'generating') { await c.refresh(); return; }
   }
+  if (c.alive()) { toast('Research is still running. You can leave this page and check the saved trip later.'); await c.refresh(); }
+  } catch(e) { if (c.alive()) { toast((e as Error).message, 'error'); await c.refresh().catch(() => {}); } }
 }
 
 const KIND_ICON: Record<string, string> = { wake: '☀', breakfast: '☕', lunch: '🍽', dinner: '🥗', activity: '📍', hike: '⛰', transfer: '→', break: '·', checkin: '🛏', checkout: '🧳', flight: '✈', travel: '✈' };

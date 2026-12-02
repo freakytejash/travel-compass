@@ -36,6 +36,7 @@ interface StopResearch {
   sources: Map<string, { url: string; title: string; text: string; retrievedAt: string; provider: string }>;
   localDishes: { name: string; sourceUrl: string }[];
   retrievedAt: string;
+  warnings: string[];
 }
 
 function placeKey(p: PlaceResult) { return p.placeId; }
@@ -44,8 +45,12 @@ async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile
   const near = { lat: stop.place.lat, lng: stop.place.lng, radiusM: 8000 };
   const city = stop.place.cityName ?? stop.place.name.replace(/\s*\([A-Z]{3}\)$/, '');
   const diet = profile.diet === 'none' ? '' : profile.diet;
-  const q = async (query: string, includedType?: string, radiusM = 8000) => (await ctx.providers.places.textSearch(query, { near: { ...near, radiusM }, includedType, max: 12, userId }))
-    .filter((p) => (p.businessStatus ?? 'OPERATIONAL') === 'OPERATIONAL' && !exclude.has(p.placeId) && typeof p.lat === 'number');
+  const warnings: string[] = [];
+  const q = async (query: string, includedType?: string, radiusM = 8000): Promise<PlaceResult[]> => {
+    try { return (await ctx.providers.places.textSearch(query, { near: { ...near, radiusM }, includedType, max: 12, userId }))
+      .filter((p) => (p.businessStatus ?? 'OPERATIONAL') === 'OPERATIONAL' && !exclude.has(p.placeId) && Number.isFinite(p.lat) && Number.isFinite(p.lng)); }
+    catch (e) { warnings.push(`Could not research ${query}. Retry to fill this category.`); await recordError(ctx, 'plan.category', e, { city, query }); return []; }
+  };
   const interests = (profile.interests ?? []).slice(0, 3);
   const [attractions, interestHits, indoor, breakfast, restaurants, hikes] = await Promise.all([
     q(`top sights in ${city}`, 'tourist_attraction'),
@@ -60,7 +65,7 @@ async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile
     stop, attractions: uniq([...interestHits, ...attractions]).slice(0, 18), indoor: uniq(indoor).slice(0, 6), hikes: uniq(hikes).slice(0, 5),
     breakfast: uniq(breakfast).filter((p) => p.servesBreakfast !== false).slice(0, 6),
     restaurants: uniq(restaurants).filter((p) => diet ? p.servesVegetarianFood !== false : true).slice(0, 10),
-    sources: new Map(), localDishes: [], retrievedAt: new Date().toISOString(),
+    sources: new Map(), localDishes: [], retrievedAt: new Date().toISOString(), warnings,
   };
   // Web research is optional enrichment; failures reduce detail but never introduce invented facts.
   if (ctx.providers.research.configured()) {
@@ -81,7 +86,8 @@ async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile
   }
   // Structured source facts (e.g. OpenStreetMap tags such as diet:vegetarian or route distance) are citable evidence.
   for (const p of [...r.hikes, ...r.restaurants, ...r.breakfast, ...r.attractions]) {
-    if (p.facts && !r.sources.has(p.mapsUrl)) r.sources.set(p.mapsUrl, { url: p.mapsUrl, title: `${p.name} — ${p.attributions[0] ?? 'map data'}`, text: `${p.name}: ${p.facts}`, retrievedAt: r.retrievedAt, provider: 'map_data' });
+    const sourceUrl = p.placeId.startsWith('wikivoyage:') ? p.attributions.find(a => a.startsWith('https://en.wikivoyage.org/wiki/')) ?? p.mapsUrl : p.mapsUrl;
+    if (p.facts && !r.sources.has(sourceUrl)) r.sources.set(sourceUrl, { url: sourceUrl, title: `${p.name} — ${p.attributions[0] ?? 'map data'}`, text: `${p.name}: ${p.facts}`, retrievedAt: r.retrievedAt, provider: 'map_data' });
   }
   return r;
 }
@@ -144,6 +150,7 @@ function venueFrom(p: PlaceResult, extra: Partial<Venue> = {}): Venue {
 
 function placeSource(p: PlaceResult, retrievedAt: string): SourceRef {
   const osm = p.placeId.startsWith('osm:');
+  if (p.placeId.startsWith('wikivoyage:')) return { url: p.attributions.find((a) => a.startsWith('https://en.wikivoyage.org/wiki/')) ?? p.mapsUrl, title: `${p.name} — Wikivoyage (CC BY-SA)`, provider: 'wikivoyage', retrievedAt };
   return { url: p.mapsUrl, title: `${p.name} on ${osm ? 'OpenStreetMap' : 'Google Maps'}${p.attributions.length && !osm ? ` (${p.attributions.join(', ')})` : osm ? ' (© OpenStreetMap contributors)' : ''}`, provider: osm ? 'openstreetmap' : 'google_places', retrievedAt };
 }
 
@@ -197,7 +204,8 @@ function buildDay(date: string, stop: Stop, r: StopResearch, sel: AiPlan, dayPla
       }).filter((d) => d.dietStatus !== 'not_suitable');
       const osm = p.placeId.startsWith('osm:');
       const fullyVeg = /diet:(vegetarian|vegan)=only/.test(p.facts ?? '');
-      const listed = !p.servesVegetarianFood ? '' : fullyVeg ? 'Fully vegetarian/vegan venue according to OpenStreetMap (community-maintained). ' : osm ? 'OpenStreetMap lists vegetarian options. ' : 'Google Places lists vegetarian options. ';
+      const wiki = p.placeId.startsWith('wikivoyage:');
+      const listed = wiki && p.servesVegetarianFood ? 'Wikivoyage mentions vegetarian/vegan food; confirm current options with the venue. ' : !p.servesVegetarianFood ? '' : fullyVeg ? 'Fully vegetarian/vegan venue according to OpenStreetMap (community-maintained). ' : osm ? 'OpenStreetMap lists vegetarian options. ' : 'Google Places lists vegetarian options. ';
       const dietNote = profile.diet === 'none' ? '' : `${listed}${venueDietNote(dishes.map((d) => d.dietStatus), profile.diet)}`;
       const allergyNote = profile.allergies.length ? ` Tell staff about your allergies (${profile.allergies.join(', ')}); allergen information is not verified.` : '';
       meals.push({ meal, venue: venueFrom(p, { dishes }), openWindows: windowsForDate(p.weekdayDescriptions, date), bookingRequired: p.reservable ? 'recommended' : 'unknown',
@@ -339,10 +347,15 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
       for (const h of d.hikes ?? []) metaByKey.set(h.placeId, { durationMinutes: h.durationMinutes, outdoor: true, hike: h.facts });
     }
     for (const date of stopDates) {
+      if (research.warnings.length) {
+        const saved = await ctx.db.query<{status:string}>('SELECT status FROM itinerary_days WHERE trip_id=$1 AND day_date=$2',[p.tripId,date]);
+        if (saved.rows[0]?.status === 'complete') { failures.push(`${date}: some research categories failed; kept your complete saved day`); continue; }
+      }
       const { c, notes } = travelConstraints(date, trip, stops, flight, profile);
       const out = buildDay(date, stop, research, sel, sel.days.find((d) => d.date === date), profile, weather[date] ?? null, c, profile.pace);
       out.notes.push(...notes);
-      if (usedFallback) out.notes.push('Venues were chosen by rating because the AI planner was unavailable; explanations are limited.');
+      out.missing.push(...research.warnings);
+      if (usedFallback) out.notes.push('Venues were selected from sourced listings without AI review; explanations are limited.');
       if (weather[date]?.kind === 'climate') out.notes.push('Weather shown is historical climate for this date, not a forecast.');
       const dishes = sel.localDishes.filter((d) => research.sources.has(d.sourceUrl)).slice(0, 4);
       if (dishes.length) out.notes.push(`Local dishes to look for: ${dishes.map((d) => `${d.name} (${d.note})`).join('; ')} — check each is ${profile.diet === 'none' ? 'to your taste' : profile.diet} as prepared.`);
@@ -354,7 +367,7 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
   const total = allDates.length;
   const complete = days.rows.filter((d) => d.status === 'complete').length;
   const planStatus = days.rows.length === 0 ? 'failed' : complete === total && !failures.length ? 'complete' : 'incomplete';
-  const message = failures.length ? `Some days could not be refreshed: ${failures.join('; ')}. Previously saved days were kept. Retry when ready.`
+  const message = failures.length ? `${days.rows.length ? 'Some days could not be refreshed' : 'No itinerary could be generated'}: ${failures.join('; ')}. ${days.rows.length ? 'Previously saved days were kept.' : 'Your route and dates are saved.'} Retry venue research when ready.`
     : planStatus === 'complete' ? `Plan generated from current sources (${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC).` : `${total - complete} day(s) are incomplete — see the missing items on each day.`;
   await ctx.db.query('UPDATE trips SET plan_status=$2, plan_message=$3, status=CASE WHEN status=\'draft\' THEN \'planned\' ELSE status END, updated_at=now() WHERE id=$1', [p.tripId, planStatus, message]);
   if (failures.length && !results.length) throw new Error(`plan generation failed: ${failures.join('; ')}`);
