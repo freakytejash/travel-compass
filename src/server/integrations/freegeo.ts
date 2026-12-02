@@ -71,7 +71,7 @@ export class FreeGeo {
       let csv: string;
       if (fs.existsSync(file)) csv = fs.readFileSync(file, 'utf8');
       else {
-        const res = await fetch(this.o.airportsUrl).catch((e) => { throw new ProviderError('ourairports', `download failed: ${e.message}`, null, true); });
+        const res = await fetch(this.o.airportsUrl, { signal: AbortSignal.timeout(5000) }).catch((e) => { throw new ProviderError('ourairports', `download failed: ${e.message}`, null, true); });
         if (!res.ok) throw new ProviderError('ourairports', `download failed HTTP ${res.status}`, res.status, true);
         csv = await res.text();
         fs.mkdirSync(this.o.dataDir, { recursive: true });
@@ -123,9 +123,10 @@ export class FreeGeo {
     const lq = q.toLowerCase();
     const apHits = airports.filter((a) => a.iata === q.toUpperCase() || (lq.length >= 3 && (a.city.toLowerCase().startsWith(lq) || a.name.toLowerCase().startsWith(lq))))
       .sort((x, y) => (x.iata === q.toUpperCase() ? -1 : 0) - (y.iata === q.toUpperCase() ? -1 : 0) || SIZE_RANK[x.size] - SIZE_RANK[y.size]).slice(0, 3);
+    if (/^[A-Z]{3}$/.test(q.toUpperCase()) && apHits.some((a) => a.iata === q.toUpperCase())) return Promise.all(apHits.map((a) => this.airportPlace(a)));
     // Cities and regions from Photon.
     const qs = new URLSearchParams({ q, limit: '10', lang: 'en' });
-    const r = await requestJson<{ features?: any[] }>(`${this.o.photonUrl.replace(/\/$/, '')}/api/?${qs}`, { provider: 'photon', operation: 'search', timeoutMs: 8000 }).catch(() => ({ features: [] }));
+    const r = await requestJson<{ features?: any[] }>(`${this.o.photonUrl.replace(/\/$/, '')}/api/?${qs}`, { provider: 'photon', operation: 'search', timeoutMs: 2500, retries: 0 }).catch(() => ({ features: [] }));
     const cities = (r.features ?? []).filter((f) => f.properties?.osm_key === 'place' && ['city', 'town', 'village', 'municipality', 'island', 'state', 'region', 'country'].includes(f.properties.osm_value)
       || (f.properties?.osm_key === 'boundary' && f.properties?.type === 'city')).slice(0, 6);
     const seen = new Set<string>();
@@ -140,9 +141,18 @@ export class FreeGeo {
       return { name: kind === 'city' ? p.name : label, kind, lat, lng, countryCode: String(p.countrycode ?? '').toUpperCase() || undefined, timeZone: tz, iata: near[0]?.iata, cityName: p.name,
         airports: await Promise.all(near.map(async (a) => ({ iata: a.iata, name: a.name, lat: a.lat, lng: a.lng, timeZone: await this.timeZone(a.lat, a.lng).catch(() => undefined) }))), source: 'photon' };
     });
-    const places = (await Promise.all(placeTasks)).filter(Boolean) as Place[];
-    for (const a of apHits) out.push(await this.airportPlace(a));
+    let places = (await Promise.all(placeTasks)).filter(Boolean) as Place[];
+    if (!places.length) {
+      const params = new URLSearchParams({ name: q, count: '6', language: 'en', format: 'json' });
+      const fallback = await requestJson<{ results?: any[] }>(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { provider: 'open_meteo', operation: 'geocoding', timeoutMs: 4000, retries: 0 }).catch(() => ({ results: [] }));
+      places = await Promise.all((fallback.results ?? []).filter((p) => typeof p.name === 'string' && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180 && String(p.feature_code ?? '').startsWith('PPL')).map(async (p): Promise<Place> => {
+        const nearby = await this.nearbyAirports(p.latitude, p.longitude).catch(() => []);
+        if (p.timezone) this.tzCache.set(`${p.latitude.toFixed(1)},${p.longitude.toFixed(1)}`, Promise.resolve(p.timezone));
+        return { name: [p.name, p.admin1 && p.admin1 !== p.name ? p.admin1 : null, p.country].filter(Boolean).join(', '), cityName: p.name, kind: 'city', lat: p.latitude, lng: p.longitude, countryCode: p.country_code, timeZone: p.timezone, iata: nearby[0]?.iata, airports: nearby.map((a) => ({ iata: a.iata, name: a.name, lat: a.lat, lng: a.lng })), source: 'open-meteo-geonames' };
+      }));
+    }
     out.push(...places);
+    out.push(...await Promise.all(apHits.map((a) => this.airportPlace(a))));
     return out.slice(0, 10);
   }
 }
@@ -152,7 +162,7 @@ let openMeteoKey: string | undefined;
 export function configureOpenMeteoTz(apiKey?: string) { openMeteoKey = apiKey; if (apiKey) openMeteoBase = 'https://customer-api.open-meteo.com/v1/forecast'; }
 
 export async function openMeteoTz(lat: number, lng: number): Promise<string> {
-  const r = await requestJson<{ timezone?: string }>(`${openMeteoBase}?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}&timezone=auto&forecast_days=1&daily=sunrise${openMeteoKey ? `&apikey=${encodeURIComponent(openMeteoKey)}` : ''}`, { provider: 'open_meteo', operation: 'timezone', timeoutMs: 8000 });
+  const r = await requestJson<{ timezone?: string }>(`${openMeteoBase}?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}&timezone=auto&forecast_days=1&daily=sunrise${openMeteoKey ? `&apikey=${encodeURIComponent(openMeteoKey)}` : ''}`, { provider: 'open_meteo', operation: 'timezone', timeoutMs: 2500, retries: 0 });
   if (!r.timezone || r.timezone === 'GMT') throw new ProviderError('open_meteo', 'no time zone returned', 200, false);
   return r.timezone;
 }

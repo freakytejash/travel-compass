@@ -159,3 +159,29 @@ test('Telegram: message rendering, update parsing, webhook secret check', async 
   assert.equal(sent.b.chat_id, '99');
   setFetch((...a) => fetch(...a));
 });
+
+
+test('city search falls back when Photon is unavailable, preserving city coordinates, timezone and nearby airports', async () => {
+  const calls: string[] = [];
+  setFetch((async (u: any) => {
+    calls.push(String(u));
+    if (String(u).includes('photon.example')) return new Response('unavailable', { status: 503 });
+    assert.match(String(u), /geocoding-api.open-meteo.com\/v1\/search\?name=brussels/);
+    return json({ results: [
+      { name: 'Brussels', latitude: 50.85, longitude: 4.35, timezone: 'Europe/Brussels', country_code: 'BE', country: 'Belgium', feature_code: 'PPLC' },
+      { name: 'Invalid', latitude: 999, longitude: 4, feature_code: 'PPL' },
+      { name: 'Not a city', latitude: 50, longitude: 4, feature_code: 'MT' }
+    ] });
+  }) as typeof fetch);
+  try {
+    const geo = new FreeGeo({ airportsUrl: 'x', dataDir: '/nonexistent', photonUrl: 'https://photon.example', airports: [{ iata: 'BRU', name: 'Brussels Airport', city: 'Brussels', country: 'BE', lat: 50.90, lng: 4.48, size: 'large' }], tzLookup: async () => 'Europe/Brussels' });
+    const results = await geo.searchPlaces('brussels');
+    assert.equal(results[0].kind, 'city');
+    assert.equal(results[0].name, 'Brussels, Belgium');
+    assert.equal(results[0].timeZone, 'Europe/Brussels');
+    assert.equal(results[0].airports?.[0].iata, 'BRU');
+    assert.equal(results[0].source, 'open-meteo-geonames');
+    assert.equal(calls.length, 2, 'interactive search does not retry the failing source');
+    assert.ok(!results.some(p => p.name === 'Invalid' || p.name === 'Not a city'));
+  } finally { setFetch((...a) => fetch(...a)); }
+});

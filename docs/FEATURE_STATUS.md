@@ -16,6 +16,10 @@ Categories:
 
 The admin page (`/admin`) shows the same information at runtime and marks an integration "verified live" only after this deployment records a successful call.
 
+## City suggestions fix — 2026-12-02
+
+Production Photon search failures were confirmed in Render logs. City lookup now falls back to Open-Meteo's GeoNames geocoding, with source coordinates, country and time zone; nearby airports remain based on OurAirports. Airport download and time-zone requests are bounded, and exact IATA searches skip unnecessary city lookup. The dropdown shows loading, no-results and failure messages, discards stale responses, and clears stale selections on edits. Strict build and all 114 tests pass. A real-provider local search returned Brussels, Belgium and other disambiguated Brussels matches when Photon timed out. No new keys or paid services were enabled. Free public provider terms and availability still apply.
+
 ## Transport and reminders update — 2026-12-02
 
 - Transport compares date-specific flights, train, bus and driving routes for outbound, inter-stop and return legs. Searches use the configured SerpApi allowance and a 30-minute cache. Transit fares are indicative, not confirmed ticket inventory. Driving cost requires the traveller's explicit fuel, parking, toll and rental assumptions; no live car-rental quote is claimed. Missing fares and different currencies are excluded from cheapest-price ranking.
