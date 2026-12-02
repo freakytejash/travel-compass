@@ -72,7 +72,7 @@ export function createApp(ctx: AppContext) {
   r.post('/api/auth/register', async (c) => {
     const b = v.object({ email: v.email(), password: v.string({ trim: false, max: 200 }), displayName: v.string({ min: 1, max: 80 }) }).parse(c.body);
     await auth.register(ctx, b);
-    return { ok: true, message: cfg.email.logOnly && !cfg.email.resendApiKey && !cfg.email.brevoApiKey ? 'Account created. Email is in log-only mode, so no email is sent: the verification link is in the server log (Render → Logs, search verify-email). Add BREVO_API_KEY to send real emails.' : 'Check your inbox for a verification link.' };
+    return { ok: true, message: cfg.email.logOnly && !cfg.email.resendApiKey && !cfg.email.brevoApiKey ? 'Account created. Email is in log-only mode, so no email is sent: the verification link is in the server log (Render → Logs, search verify-email). Add BREVO_API_KEY to send real emails.' : 'If this is a new account, check your inbox to verify your email. If you already have an account, sign in or reset your password.' };
   }, { auth: 'none', rate: 'auth' });
   r.post('/api/auth/resend-verification', async (c) => { await auth.resendVerification(ctx, v.object({ email: v.email() }).parse(c.body).email); return { ok: true }; }, { auth: 'none', rate: 'auth' });
   r.post('/api/auth/verify-email', async (c) => {

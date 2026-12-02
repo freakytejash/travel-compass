@@ -43,14 +43,16 @@ export function loginView(root: HTMLElement) {
 export function registerView(root: HTMLElement) {
   const { f, btn } = form(async (fd, msg) => {
     const r = await post('/api/auth/register', { email: fd.get('email'), password: fd.get('password'), displayName: fd.get('name') });
-    replace(msg, h('div', { class: 'notice ok' }, h('p', null, r.message)));
+    replace(msg, h('div', { class: 'notice info' }, h('p', null, r.message),
+      h('div', { class: 'row' }, h('a', { class: 'button primary small', href: '/login' }, 'Sign in'), h('a', { class: 'button secondary small', href: '/forgot-password' }, 'Reset password'))));
     f.querySelectorAll('input').forEach((i) => (i.disabled = true));
+    btn.remove();
   }, field('Your name', h('input', { name: 'name', autocomplete: 'name', required: true, maxlength: 80 })), field('Email', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true })),
     field('Password', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', required: true, minlength: 10 }), 'At least 10 characters.'));
   btn.textContent = 'Create account';
   const google = session.googleLogin ? h('a', { class: 'button secondary block', href: '/api/auth/google/start' }, 'Sign up with Google') : null;
   replace(root, card('Plan trips that actually work', 'Real flights, real stays and a day-by-day plan with named places — built around how you travel.', google, google ? h('div', { class: 'divider' }, 'or') : null, f,
-    h('p', { class: 'small' }, 'Already have an account? ', h('a', { href: '/login' }, 'Sign in'))));
+    h('p', { class: 'small' }, 'Already have an account? ', h('a', { href: '/login' }, 'Sign in'), ' or ', h('a', { href: '/forgot-password' }, 'reset your password'), '.')));
 }
 
 export async function verifyEmailView(root: HTMLElement) {

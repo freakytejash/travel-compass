@@ -11,9 +11,16 @@ after(async () => { await h.close(); });
 test('registration requires email verification; login, logout, recovery', async () => {
   const c = h.client();
   assert.equal((await c.post('/api/auth/register', { email: 'ana@example.com', password: 'short', displayName: 'Ana' })).status, 400);
-  assert.equal((await c.post('/api/auth/register', { email: 'ana@example.com', password: 'a long enough secret', displayName: 'Ana' })).status, 200);
+  const registered = await c.post('/api/auth/register', { email: 'ana@example.com', password: 'a long enough secret', displayName: 'Ana' });
+  assert.equal(registered.status, 200);
+  assert.match(registered.body.message, /sign in or reset your password/);
   // Re-registering does not reveal the account exists.
-  assert.equal((await c.post('/api/auth/register', { email: 'ana@example.com', password: 'another long secret', displayName: 'Ana' })).status, 200);
+  const repeated = await c.post('/api/auth/register', { email: 'ana@example.com', password: 'another long secret', displayName: 'Ana' });
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(repeated.body, registered.body, 'public response keeps account existence private');
+  const notice = h.mocks.mailer.outbox.at(-1)!;
+  assert.match(notice.text, /already has a Travel Compass account/);
+  assert.ok(notice.text.includes('/login') && notice.text.includes('/forgot-password'));
   const blocked = await c.post('/api/auth/login', { email: 'ana@example.com', password: 'a long enough secret' });
   assert.equal(blocked.status, 403); assert.equal(blocked.body.error.code, 'email_not_verified');
   const token = h.mocks.mailer.lastLink('ana@example.com', '/verify-email');

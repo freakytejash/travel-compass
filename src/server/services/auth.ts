@@ -29,7 +29,7 @@ export async function register(ctx: AppContext, i: { email: string; password: st
   const existing = await ctx.db.query<{ id: string }>('SELECT id FROM users WHERE lower(email)=lower($1)', [i.email]);
   // Same response whether or not the account exists, to avoid account enumeration.
   if (existing.rows.length) {
-    await ctx.providers.mailer.send({ to: i.email, subject: 'Travel Compass sign-up attempt', text: 'Someone tried to create a Travel Compass account with this email. If it was you, sign in or reset your password instead.' }).catch(() => {});
+    await ctx.providers.mailer.send({ to: i.email, subject: 'Travel Compass sign-up attempt', text: `This email already has a Travel Compass account. If you were trying to register, sign in or reset your password instead.\n\nSign in: ${ctx.cfg.appUrl}/login\nReset your password: ${ctx.cfg.appUrl}/forgot-password\n\nIf you did not request this, you can ignore this email.` }).catch(() => {});
     return;
   }
   const role = ctx.cfg.adminEmails.includes(i.email.toLowerCase()) ? 'admin' : 'customer';
