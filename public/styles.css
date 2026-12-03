@@ -223,3 +223,8 @@ button, .button, input, select { transition: border-color .15s, background-color
   header.site, .tabs, .day-tools, .item-actions, .day footer, .toast { display: none !important; }
   body { background: white; color: black; } .day { break-inside: avoid; box-shadow: none; }
 }
+
+/* Keep operator links distinct inside comparison cards and usage guidance. */
+.offer .actions, .panel > .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .8rem 0; }
+.offer details { margin: .8rem 0; }
+.offer .price { overflow-wrap: anywhere; }

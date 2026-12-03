@@ -16,6 +16,14 @@ Categories:
 
 The admin page (`/admin`) shows the same information at runtime and marks an integration "verified live" only after this deployment records a successful call.
 
+## Transport explanations and fair comparison — 2026-12-03
+
+Incomplete mode prices no longer produce an overall best-price suggestion. Lowest known quote is clearly scoped to available prices; fastest compares duration. A single priced mode does not imply it is the best way to travel. Train/bus headings now describe the journey and keep walking segments in route details; the transport cache schema changes so earlier headings are not reused.
+
+The Transport tab now has step-by-step guidance, explicit own-car/rental-car choice, a positive rental-charge requirement when renting, validation and a cost breakdown. A confirmed estimate is required; changing legs clears confirmation to avoid silently reusing one leg's costs. Users can enter a checked operator group quote for missing fares, labelled as user-entered and not verified. These quotes remain on the current page only and clear when the journey changes. No new automatic railway or rental quote feed was added.
+
+A public How to use page at /help covers accounts, destination dropdowns, transport comparison, car costs, itinerary generation, booking confirmations, reminders, Maps links and troubleshooting. Operator links in cards now have proper spacing. Strict build and all 127 automated tests passed, including incomplete-price ranking and walking-segment titles.
+
 ## Context-aware planning update — 2026-12-02
 
 A Smart trip briefing is shown directly above the itinerary. Regional mainland Central-European journeys consider party size: car is flagged for group comparison, and rail for smaller parties. This is provisional geography-based advice, not a proof of road availability or cheapest rental. Saved transport mode and departure/return times persist in PostgreSQL and affect itinerary travel blocks, booking checklist and reminder content. Ground trips no longer require a selected flight or airport transfer. New regional trip ideas skip automatic flight searches when ground travel is suggested.

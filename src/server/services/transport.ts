@@ -18,7 +18,7 @@ export async function compareTransport(ctx:AppContext,userId:string,tripId:strin
   if(leg && leg.date < ctx.now().toISOString().slice(0,10)) throw new HttpError(400,'invalid_input','Live transport comparisons require today or a future travel date.');
   if(!leg) throw new HttpError(400,'invalid_input','Choose a valid journey leg.');
   const request={...leg,time,adults:trip.adults,currency:trip.currency};
-  const key='transport:'+crypto.createHash('sha256').update(JSON.stringify({userId,tripId,version:trip.version,request})).digest('hex');
+  const key='transport:'+crypto.createHash('sha256').update(JSON.stringify({userId,tripId,schema:2,version:trip.version,request})).digest('hex');
   const cached=await ctx.db.query<{value:any}>('SELECT value FROM provider_cache WHERE key=$1 AND expires_at > $2',[key,ctx.now()]);
   if(cached.rows.length) return {...cached.rows[0].value,cached:true};
   if(inFlight.has(key)) return inFlight.get(key)!;

@@ -15,9 +15,16 @@ export function rankTransport(options: TransportOption[], currency: string, prio
   const cheapest = [...priced].sort((a,b) => cost(a)-cost(b) || a.minutes-b.minutes)[0];
   const fastest = [...usable].sort((a,b) => a.minutes-b.minutes)[0];
   const best = priority === 'fastest' ? fastest : priority === 'cheapest' ? cheapest : [...priced].sort((a,b) => cost(a)+a.minutes/60*valuePerHour - cost(b)-b.minutes/60*valuePerHour)[0];
-  return { recommendedId: best?.id ?? null, cheapestId: cheapest?.id ?? null, fastestId: fastest?.id ?? null,
-    explanation: best ? priority === 'fastest' ? 'Shortest returned planning duration. Flight times include a 3-hour airport/transfer allowance.' : priority === 'cheapest' ? 'Lowest returned group cost among priced options in your currency; includes estimates.' : `Best priced planning option using group cost + ${currency} ${valuePerHour} per travel hour. This time value is adjustable.` : 'No comparable prices yet. Check the operator links or enter driving costs.',
-    incomplete: priced.length < usable.length };
+  const incomplete = priced.length < usable.length || new Set(priced.map(o=>o.mode)).size < 2;
+  const recommended = priority === 'fastest' ? best : incomplete ? undefined : best;
+  return { recommendedId: recommended?.id ?? null, bestKnownId: best?.id ?? null, cheapestId: cheapest?.id ?? null, fastestId: fastest?.id ?? null,
+    pricedCount: priced.length, totalCount: usable.length,
+    explanation: priority === 'fastest' && fastest ? 'Shortest returned planning duration. This compares time, not price; flights include a 3-hour airport/transfer allowance.'
+      : incomplete ? `${priced.length} of ${usable.length} returned options have comparable prices. No overall best-price recommendation yet. Add missing group fares or car costs; the lowest known quote may not be the cheapest way to travel.`
+      : best ? priority === 'cheapest' ? 'Lowest returned group cost across the priced modes; includes estimates.' : `Best priced planning option using group cost + ${currency} ${valuePerHour} per travel hour. This time value is adjustable.`
+      : 'No comparable prices yet. Check the operator links or enter driving costs.',
+    incomplete };
+
 }
 
 export function drivingCost(distanceKm: number, costs: CarCosts): number {

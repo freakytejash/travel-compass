@@ -1,3 +1,4 @@
+import { helpView } from './views/help.ts';
 import { get, setCsrf, post } from './api.ts';
 import { h, replace } from './dom.ts';
 import { forgotView, loginView, registerView, resetView, verifyEmailView } from './views/auth.ts';
@@ -18,11 +19,12 @@ export async function refreshSession() {
 export function navigate(path: string) { history.pushState(null, '', path); void route(); }
 
 // Pages anyone can open without an account. Everything else asks to sign in and comes back afterwards.
-const PUBLIC = ['/', '/ideas', '/login', '/register', '/verify-email', '/forgot-password', '/reset-password'];
+const PUBLIC = ['/help', '/', '/ideas', '/login', '/register', '/verify-email', '/forgot-password', '/reset-password'];
 
 function nav() {
   const u = session.user;
   const links: [string, string][] = u ? [['/', 'Dashboard'], ['/ideas', 'Trip ideas'], ['/bookings', 'Bookings'], ['/notifications', 'Reminders'], ['/profile', 'Profile'], ['/account', 'Account']] : [['/', 'Dashboard'], ['/ideas', 'Trip ideas'], ['/login', 'Sign in'], ['/register', 'Create account']];
+  links.push(['/help','How to use']);
   if (u?.role === 'admin') links.push(['/admin', 'Admin']);
   return h('header', { class: 'site' }, h('a', { class: 'brand', href: '/' }, h('span', { class: 'needle', 'aria-hidden': 'true' }, '◈'), 'Travel Compass'),
     h('nav', { 'aria-label': 'Main' }, ...links.map(([href, l]) => h('a', { href, 'aria-current': location.pathname === href ? 'page' : undefined }, l)),
@@ -36,6 +38,7 @@ export async function route() {
   const p = location.pathname;
   if (!session.user && !PUBLIC.includes(p)) { history.replaceState(null, '', `/login?next=${encodeURIComponent(p + location.search)}`); return loginView(main); }
   const m = /^\/trips\/([0-9a-f-]{36})(?:\/bookings)?$/.exec(p);
+  if (p === '/help') return helpView(main);
   if (p === '/login') return loginView(main);
   if (p === '/register') return registerView(main);
   if (p === '/verify-email') return verifyEmailView(main);

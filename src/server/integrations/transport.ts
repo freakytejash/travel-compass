@@ -18,14 +18,14 @@ export function normaliseDirections(raw: any, i: TransportRequest, requested: 'c
     if (requested === 'car' && r.travel_mode !== 'Driving') return [];
     if (requested !== 'car' && r.travel_mode !== 'Transit') return [];
     const trips = Array.isArray(r.trips) ? r.trips : [];
-    const transit = trips.filter((t: any) => t.travel_mode !== 'Walking');
+    const transit = trips.filter((t: any) => !/^walk(?:ing)?$/i.test(t.travel_mode??'') && !/^walk(?:ing)?\b/i.test(t.title??''));
     const hasBus = transit.some((t: any) => /bus|coach/i.test(`${t.icon ?? ''} ${t.travel_mode}`));
     const hasRail = transit.some((t: any) => /train|rail|tram|subway|metro/i.test(`${t.icon ?? ''} ${t.travel_mode}`));
     const mode = requested === 'car' ? 'car' : hasBus && !hasRail ? 'bus' : hasRail && !hasBus ? 'train' : 'mixed';
     const distanceKm = positive(r.distance) ? r.distance / 1000 : null;
     const groupPrice = requested === 'car' ? distanceKm !== null && i.carCosts ? drivingCost(distanceKm, i.carCosts) : null : money(r.cost) && /^[A-Z]{3}$/.test(r.currency ?? '') ? Math.round(r.cost * i.adults * 100)/100 : null;
     const details = trips.slice(0,10).map((t:any) => [t.title, t.start_stop?.name, t.end_stop?.name, t.formatted_duration].filter(Boolean).join(' · '));
-    const option: TransportOption = { id:id([mode,r.duration,r.cost,details]), mode, title: requested === 'car' ? `Drive${r.via ? ` via ${r.via}` : ''}` : details[0] || 'Public transport route', minutes:Math.ceil(r.duration/60), distanceKm, groupPrice,
+    const option: TransportOption = { id:id([mode,r.duration,r.cost,details]), mode, title: requested === 'car' ? `Drive${r.via ? ` via ${r.via}` : ''}` : `${mode==='train'?'Train':mode==='bus'?'Bus / coach':'Public transport'} journey${transit.find((t:any)=>t.title)?.title ? ` · ${transit.find((t:any)=>t.title).title}` : ''}`, minutes:Math.ceil(r.duration/60), distanceKm, groupPrice,
       currency:requested === 'car' ? i.currency : r.currency ?? i.currency, estimated:true,
       priceBasis: requested === 'car' ? i.carCosts ? 'Group driving estimate: fuel + entered tolls, parking and rental total. Excludes insurance, deposits and vehicle wear.' : 'Enter fuel, tolls, parking and rental costs to estimate the group total.' : 'Indicative standard adult fare × travellers; confirm passenger rules, availability and final ticket price.',
       details:[...details, ...(Array.isArray(r.extensions) ? r.extensions.filter((x:unknown)=>typeof x==='string').slice(0,4):[])], link:routeLink(i,requested), retrievedAt:at };
