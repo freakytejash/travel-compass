@@ -111,6 +111,7 @@ export function securityHeaders(res: http.ServerResponse, isProd: boolean) {
   if (isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 }
 
+const ASSET_VERSION = /^[a-f0-9]{7,64}$/.test(process.env.RENDER_GIT_COMMIT ?? '') ? process.env.RENDER_GIT_COMMIT! : Date.now().toString(36);
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 export function serveStatic(publicDir: string, pathname: string, res: http.ServerResponse): boolean {
@@ -123,7 +124,8 @@ export function serveStatic(publicDir: string, pathname: string, res: http.Serve
     target = path.join(publicDir, 'index.html'); // SPA fallback
   }
   const ext = path.extname(target);
-  const data = fs.readFileSync(target);
+  let data = fs.readFileSync(target);
+  if (ext === '.html') data = Buffer.from(data.toString('utf8').replace('/app.js\"', `/app.js?v=${ASSET_VERSION}\"`).replace('/styles.css\"', `/styles.css?v=${ASSET_VERSION}\"`));
   res.writeHead(200, { 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300', 'Content-Length': data.length });
   res.end(data);
   return true;

@@ -9,6 +9,11 @@ test('commercial launch gates, private quote persistence, verified review paymen
  const h=await startHarness({COMMERCIAL_MODE:'true',COMMERCE_ENABLED:'false',OPEN_METEO_ALLOW_FREE_TIER:'true',CALLMEBOT_ENABLED:'true',SERPAPI_API_KEY:'SIM_KEY'});
  let stripeCalls=0,orderId='',refunded=false;
  try {
+  const page=await fetch(h.base+'/privacy'),html=await page.text();
+  assert.equal(page.headers.get('cache-control'),'no-cache');
+  const js=/src="(\/app\.js\?v=([^"]+))"/.exec(html);assert(js,'unhashed frontend assets need a release version');
+  assert(html.includes(`/styles.css?v=${js[2]}`));
+  assert.equal((await fetch(h.base+js[1])).status,200,'versioned URL serves the bundle');
   assert.equal(h.ctx.cfg.openMeteo.allowFreeTier,false,'commercial mode cannot use non-commercial weather tier');assert.equal(h.ctx.cfg.callmebotEnabled,false);
   const c=await signUp(h,'launch-customer@example.com'),other=await signUp(h,'launch-other@example.com'),admin=await signUp(h,'admin@example.com');
   const id=(await c.post('/api/trips',{origin:PLACES.BRU,startDate:'2027-03-10',endDate:'2027-03-13',stops:[{place:PLACES.BCN,arriveDate:'2027-03-10',departDate:'2027-03-13'}]})).body.id;

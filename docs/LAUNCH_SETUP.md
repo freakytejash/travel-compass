@@ -4,6 +4,8 @@ This update modifies the existing application. It does not activate subscription
 
 ## What the customer sees
 
+- HTML references release-versioned JavaScript and CSS, so a page reload loads the current deployment instead of reusing the previous release’s five-minute asset cache.
+
 - Itinerary source links distinguish curated research from page retrieval. Curated Prague dates show the actual 10 December 2026 check date. They expire after seven days; expired event dates are not injected into newly generated plans. Previously saved plans remain visible with recheck labels.
 - **Recheck official event sources** attempts the official Prague event page. Only named structured Event records with valid overlapping dates qualify; a page mentioning the year alone does not. Missing or unsupported structured data keeps the curated check date unchanged. Results cache for at most 24 hours in the running process; failed checks are throttled for 15 minutes. This is not a worldwide events feed. Strasbourg keeps its existing official-source adapter.
 - Transport saves operator quotes with a public source URL, party, currency, route, time and check timestamp. Quotes expire after 24 hours and may change sooner. They are never transferred to a different journey. Car costs remain explicit per-leg assumptions. Selecting rental car excludes own-car estimates from ranking.
