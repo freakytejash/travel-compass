@@ -82,8 +82,9 @@ export async function housekeeping(ctx: AppContext) {
 export class Worker {
   private ctx: AppContext; private running = false; private timer?: NodeJS.Timeout; private active = 0; private lastPoll = 0; private lastHousekeeping = '';
   private tickFn: (() => Promise<void>) | null = null;
+  private queues?: string[];
   private concurrency: number; private heartbeatAt=0;
-  constructor(ctx: AppContext, concurrency = 4) { this.ctx = ctx; this.concurrency = concurrency; }
+  constructor(ctx: AppContext, concurrency = 4) { this.ctx = ctx; this.concurrency = concurrency; this.queues=ctx.cfg.workerQueues.length?ctx.cfg.workerQueues:undefined;if(this.queues?.some(q=>!handlers[q]))throw new Error('Unsupported WORKER_QUEUES entry'); }
   start() {
     if (this.running) return;
     this.running = true;
@@ -108,7 +109,7 @@ export class Worker {
         const free = this.concurrency - this.active;
         let claimed = 0;
         if (free > 0) {
-          const jobs = await this.ctx.jobs.claim(free);
+          const jobs = await this.ctx.jobs.claim(free,this.queues);
           claimed = jobs.length;
           for (const j of jobs) { this.active++; processJob(this.ctx, j).finally(() => { this.active--; this.nudge(); }); }
         }
@@ -132,7 +133,7 @@ export class Worker {
     const max = Math.min(this.ctx.cfg.workerIdleMaxSeconds * 1000, this.ctx.cfg.launch.independentWorker ? 60000 : Infinity);
     if (max <= 1000 || claimed > 0 || this.active > 0) return 1000;
     if (this.ctx.cfg.telegram.mode === 'polling' && this.ctx.providers.telegram?.configured()) return 3000;
-    const next = await nextDueAt(this.ctx.db);
+    const next = await nextDueAt(this.ctx.db,this.queues);
     const nextHour = new Date(this.ctx.now()); nextHour.setUTCMinutes(60, 0, 0);
     const until = Math.min(next ? next.getTime() : Infinity, nextHour.getTime()) - this.ctx.now().getTime();
     return Math.max(1000, Math.min(max, until + 500));
@@ -155,7 +156,7 @@ export class Worker {
   /** Test helper: process due jobs until the queue is drained. */
   async drain(maxRounds = 50) {
     for (let i = 0; i < maxRounds; i++) {
-      const jobs = await this.ctx.jobs.claim(10);
+      const jobs = await this.ctx.jobs.claim(10,this.queues);
       if (!jobs.length) return;
       for (const j of jobs) await processJob(this.ctx, j);
     }

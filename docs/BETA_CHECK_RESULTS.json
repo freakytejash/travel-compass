@@ -1,0 +1,42 @@
+{
+  "checkedAt": "2026-12-13T20:24:01.070Z",
+  "results": [
+    {
+      "check": "Deployed readiness",
+      "ok": true,
+      "detail": "HTTP 200; database ready"
+    },
+    {
+      "check": "City dropdown: Brussels",
+      "ok": true,
+      "detail": "Brussels, Brussels Capital, Belgium | Brussels, Wisconsin, United States"
+    },
+    {
+      "check": "City dropdown: Paris",
+      "ok": true,
+      "detail": "Paris, \u00cele-de-France Region, France | Paris, Texas, United States"
+    },
+    {
+      "check": "City dropdown: Prague",
+      "ok": true,
+      "detail": "Prague, Czechia | Prague, Oklahoma, United States"
+    },
+    {
+      "check": "Non-commercial weather",
+      "ok": true,
+      "detail": "2026-12-14: forecast"
+    },
+    {
+      "check": "Free beta mode",
+      "ok": true,
+      "detail": "Commercial mode, paid reviews and affiliate links disabled"
+    },
+    {
+      "check": "Named venues near Strasbourg",
+      "ok": true,
+      "detail": "Cath\u00e9drale Notre Dame | Mus\u00e9e de l'Oeuvre Notre Dame - Medieval and Renaissance Art | Maison Kammerzell"
+    }
+  ],
+  "venueCheckedAt": "2026-12-13T20:25:28.655Z",
+  "scope": "Public checks on deployed server; weather and venue adapters from development environment. No authenticated flight, hotel, Gmail or message-delivery claim."
+}

@@ -4,3 +4,7 @@ public/app.js
 public/app.js.map
 *.log
 data/
+
+# Private local worker credentials
+.env.worker
+.env.worker.*

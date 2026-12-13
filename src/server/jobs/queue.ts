@@ -63,7 +63,7 @@ export class JobQueue {
 }
 
 /** Earliest time a queued job becomes due, or null when the queue is empty. */
-export async function nextDueAt(db: Pool): Promise<Date | null> {
-  const r = await db.query<{ t: Date | null }>(`SELECT min(run_at) AS t FROM jobs WHERE status='queued'`);
+export async function nextDueAt(db: Pool, queues?: string[]): Promise<Date | null> {
+  const r = await db.query<{ t: Date | null }>(`SELECT min(run_at) AS t FROM jobs WHERE status='queued' ${queues?'AND queue = ANY($1::text[])':''}`, queues?[queues]:[]);
   return r.rows[0]?.t ?? null;
 }

@@ -41,6 +41,7 @@ export function loadConfig() {
     tokenEncryptionKey: str('TOKEN_ENCRYPTION_KEY'), // base64, 32 bytes
     trustProxy: bool('TRUST_PROXY', false),
     runWorkerInProcess: bool('RUN_WORKER_IN_PROCESS', true),
+    workerQueues: (str('WORKER_QUEUES','')??'').split(',').map(s=>s.trim()).filter(Boolean),
     workerIdleMaxSeconds: num('WORKER_IDLE_MAX_SECONDS', 1),
     adminEmails: (str('ADMIN_EMAILS', '') ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 

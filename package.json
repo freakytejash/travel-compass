@@ -21,7 +21,9 @@
     "test:integration": "node --test --test-concurrency=1 \"test/integration/**/*.test.ts\"",
     "check:integrations": "node scripts/check-integrations.ts",
     "airports:download": "node scripts/download-airports.ts",
-    "telegram:webhook": "node scripts/telegram-webhook.ts"
+    "telegram:webhook": "node scripts/telegram-webhook.ts",
+    "check:beta": "node scripts/check-beta.ts",
+    "start:beta-worker": "bash scripts/start-beta-worker.sh"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
