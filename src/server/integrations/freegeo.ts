@@ -49,6 +49,8 @@ export interface FreeGeoOptions {
   photonUrl: string;
   /** Returns the IANA time zone for coordinates (Open-Meteo by default). */
   tzLookup?: (lat: number, lng: number) => Promise<string>;
+  openMeteoApiKey?: string;
+  openMeteoAllowFree?: boolean;
   airports?: Airport[]; // injected in tests
 }
 
@@ -142,9 +144,10 @@ export class FreeGeo {
         airports: await Promise.all(near.map(async (a) => ({ iata: a.iata, name: a.name, lat: a.lat, lng: a.lng, timeZone: await this.timeZone(a.lat, a.lng).catch(() => undefined) }))), source: 'photon' };
     });
     let places = (await Promise.all(placeTasks)).filter(Boolean) as Place[];
-    if (!places.length) {
+    if (!places.length && (this.o.openMeteoApiKey || this.o.openMeteoAllowFree !== false)) {
       const params = new URLSearchParams({ name: q, count: '6', language: 'en', format: 'json' });
-      const fallback = await requestJson<{ results?: any[] }>(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { provider: 'open_meteo', operation: 'geocoding', timeoutMs: 4000, retries: 0 }).catch(() => ({ results: [] }));
+      if(this.o.openMeteoApiKey)params.set('apikey',this.o.openMeteoApiKey);
+      const fallback = await requestJson<{ results?: any[] }>(`https://${this.o.openMeteoApiKey?'customer-geocoding-api':'geocoding-api'}.open-meteo.com/v1/search?${params}`, { provider: 'open_meteo', operation: 'geocoding', timeoutMs: 4000, retries: 0 }).catch(() => ({ results: [] }));
       places = await Promise.all((fallback.results ?? []).filter((p) => typeof p.name === 'string' && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180 && String(p.feature_code ?? '').startsWith('PPL')).map(async (p): Promise<Place> => {
         const nearby = await this.nearbyAirports(p.latitude, p.longitude).catch(() => []);
         if (p.timezone) this.tzCache.set(`${p.latitude.toFixed(1)},${p.longitude.toFixed(1)}`, Promise.resolve(p.timezone));
@@ -159,9 +162,11 @@ export class FreeGeo {
 
 let openMeteoBase = 'https://api.open-meteo.com/v1/forecast';
 let openMeteoKey: string | undefined;
-export function configureOpenMeteoTz(apiKey?: string) { openMeteoKey = apiKey; if (apiKey) openMeteoBase = 'https://customer-api.open-meteo.com/v1/forecast'; }
+let openMeteoAllowFree=true;
+export function configureOpenMeteoTz(apiKey?: string,allowFree=true) { openMeteoKey=apiKey;openMeteoAllowFree=allowFree;openMeteoBase=apiKey?'https://customer-api.open-meteo.com/v1/forecast':'https://api.open-meteo.com/v1/forecast'; }
 
 export async function openMeteoTz(lat: number, lng: number): Promise<string> {
+  if(!openMeteoKey&&!openMeteoAllowFree)throw new ProviderError('open_meteo','Commercial time-zone lookup requires a licensed API key',null,false);
   const r = await requestJson<{ timezone?: string }>(`${openMeteoBase}?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}&timezone=auto&forecast_days=1&daily=sunrise${openMeteoKey ? `&apikey=${encodeURIComponent(openMeteoKey)}` : ''}`, { provider: 'open_meteo', operation: 'timezone', timeoutMs: 2500, retries: 0 });
   if (!r.timezone || r.timezone === 'GMT') throw new ProviderError('open_meteo', 'no time zone returned', 200, false);
   return r.timezone;

@@ -8,6 +8,7 @@ import { Worker } from './worker.ts';
 import { log } from '../log.ts';
 
 const cfg = loadConfig();
+cfg.runWorkerInProcess = false;
 if (!cfg.databaseUrl) { log.error('DATABASE_URL is required'); process.exit(1); }
 const db = new Pool(parseDatabaseUrl(cfg.databaseUrl), Math.max(4, Math.floor(cfg.dbPoolSize / 2)));
 const ctx = makeContext(cfg, db, buildProviders(cfg, aiBudget(db, cfg), monthlyQuota(db, cfg)));

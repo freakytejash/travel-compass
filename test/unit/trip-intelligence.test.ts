@@ -50,12 +50,12 @@ test('Prague rental advice includes collection time and a valid driving link', (
 });
 
 test('Prague market date boundaries and vegetarian venue sources', () => {
-  const lateDecember = pragueMarketContext(PRAGUE, '2026-12-25', '2027-01-03');
+  const lateDecember = pragueMarketContext(PRAGUE, '2026-12-25', '2027-01-03', new Date('2026-12-13T00:00:00Z'));
   assert.deepEqual(lateDecember?.events.map(event => event.id), ['old-town', 'wenceslas']);
   assert.equal(pragueMarketContext(PRAGUE, '2027-01-07', '2027-01-09'), null);
   assert.equal(pragueMarketContext(PRAGUE, '2027-07-14', '2027-07-17'), null);
   assert.equal(pragueMarketContext(BRUSSELS, '2026-12-17', '2026-12-20'), null);
-  const restaurants = pragueGuide(PRAGUE).dining;
+  const restaurants = pragueGuide(PRAGUE,new Date('2026-12-13')).dining;
   assert(restaurants.some(restaurant => restaurant.name === 'Maitrea' && restaurant.servesVegetarianFood));
-  assert(restaurants.every(restaurant => pragueGuideSource(restaurant)?.provider === 'official_venue'));
+  assert(restaurants.every(restaurant => pragueGuideSource(restaurant)?.provider === 'curated_venue'));
 });

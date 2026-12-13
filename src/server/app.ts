@@ -1,3 +1,6 @@
+import { refreshPrague } from './services/pragueRefresh.ts';
+import { approvedPartner, launchReadiness, publicService } from './services/launch.ts';
+import { commerceAvailable, createReviewCheckout, stripeWebhook, reviewOrders, fulfillReview } from './services/commerce.ts';
 import { JOURNEY_MODES } from '../shared/tripAdvice.ts';
 import { searchRentalPickups } from './services/rentalPickups.ts';
 import { saveJourney } from './services/journey.ts';
@@ -21,7 +24,7 @@ import * as reservations from './services/reservations.ts';
 import * as notifications from './services/notifications.ts';
 import * as admin from './services/admin.ts';
 import * as ideas from './services/ideas.ts';
-import { compareTransport, transportLegs } from './services/transport.ts';
+import { compareTransport, transportLegs, savedTransportQuotes, saveTransportQuote, removeTransportQuote } from './services/transport.ts';
 import { tripCalendar } from './domain/calendar.ts';
 import { selfTest } from './services/selftest.ts';
 import { bookingPlan } from './services/bookAll.ts';
@@ -159,7 +162,12 @@ export function createApp(ctx: AppContext) {
   r.post('/api/trips', async (c) => trips.createTrip(ctx, c.user!.id, newTripSchema.parse(c.body)), { auth: 'user' });
   r.post('/api/trips/:id/rental-pickups', c=>searchRentalPickups(ctx,c.user!.id,c.params.id),{auth:'user',rate:'expensive'});
   r.put('/api/trips/:id/journey', async c => {const result=await saveJourney(ctx,c.user!.id,c.params.id,journeySchema.parse(c.body));await notifications.scheduleTripNotifications(ctx,c.user!.id,c.params.id);return result;}, {auth:'user'});
-  r.get('/api/trips/:id/seasonal', async c => {const detail=await trips.getTripDetail(ctx,c.user!.id,c.params.id);return Promise.all(detail.stops.map(s=>seasonalContext(s.place,s.arriveDate,s.departDate)));}, {auth:'user'});
+  r.post('/api/trips/:id/seasonal/refresh', async c => {
+    const d=await trips.getTripDetail(ctx,c.user!.id,c.params.id);
+    await Promise.all(d.stops.map(s=>refreshPrague(s.place,s.arriveDate,s.departDate,ctx.now())));
+    return Promise.all(d.stops.map(s=>seasonalContext(s.place,s.arriveDate,s.departDate,ctx.now())));
+  },{auth:'user',rate:'expensive'});
+  r.get('/api/trips/:id/seasonal', async c => {const detail=await trips.getTripDetail(ctx,c.user!.id,c.params.id);return Promise.all(detail.stops.map(s=>seasonalContext(s.place,s.arriveDate,s.departDate,ctx.now())));}, {auth:'user'});
   r.post('/api/trips/:id/finalize', async (c) => {
     const detail = await trips.getTripDetail(ctx, c.user!.id, c.params.id);
     if (detail.trip.endDate && detail.trip.endDate < ctx.now().toISOString().slice(0,10)) throw new HttpError(400, 'invalid_input', 'This trip has already ended.');
@@ -282,6 +290,34 @@ export function createApp(ctx: AppContext) {
     if (ev.rows.length && u.message?.chat?.id !== undefined) await notifications.handleTelegramMessage(ctx, { chatId: String(u.message.chat.id), text: String(u.message.text ?? '') });
     return { ok: true };
   }, { auth: 'none', raw: true, rate: 'none' });
+
+  r.get('/api/trips/:id/transport/quotes', c => savedTransportQuotes(ctx,c.user!.id,c.params.id,Number(c.url.searchParams.get('legIndex')??0),v.time().parse(c.url.searchParams.get('time')??'09:00')), {auth:'user'});
+  r.post('/api/trips/:id/transport/quotes', c => saveTransportQuote(ctx,c.user!.id,c.params.id,v.object({legIndex:v.number({int:true,min:0,max:12}),time:v.time(),optionId:v.string({max:200}),amount:v.number({min:0,max:1000000}),sourceUrl:v.string({max:2000})}).parse(c.body)), {auth:'user'});
+  r.delete('/api/trips/:id/transport/quotes/:quoteId', c => removeTransportQuote(ctx,c.user!.id,c.params.id,c.params.quoteId), {auth:'user'});
+
+  r.get('/api/public/service', async () => ({...publicService(ctx),reviewsAvailable:await commerceAvailable(ctx),partnerLinksAvailable:ctx.cfg.launch.commercial&&(await launchReadiness(ctx)).ready}), {auth:'none'});
+  r.get('/api/partners/:partner', async c => {
+    if (!ctx.cfg.launch.commercial || !(await launchReadiness(ctx)).ready) throw new HttpError(503,'partners_unavailable','Partner links are not enabled yet.');
+    const partner=c.params.partner;
+    if(partner!=='booking'&&partner!=='viator')throw new HttpError(404,'not_found','Partner not found.');
+    const url=approvedPartner(partner==='booking'?ctx.cfg.commerce.bookingUrl:ctx.cfg.commerce.viatorUrl,partner);
+    if(!url)throw new HttpError(404,'not_found','Partner not configured.');
+    await ctx.db.query('INSERT INTO partner_clicks(provider) VALUES($1)',[partner]);
+    return redirect(c,url);
+  },{auth:'none'});
+  r.get('/api/review-orders', c => reviewOrders(ctx,c.user!.id),{auth:'user'});
+  r.post('/api/trips/:id/review-checkout', c => createReviewCheckout(ctx,c.user!.id,c.params.id),{auth:'user',rate:'expensive'});
+  r.post('/api/webhooks/stripe', c => stripeWebhook(ctx,c.rawBody,String(c.req.headers['stripe-signature']??'')),{auth:'none',raw:true,rate:'none'});
+  r.get('/api/admin/launch', () => launchReadiness(ctx),{auth:'admin'});
+  r.get('/api/admin/review-orders', async () => ({orders:(await ctx.db.query("SELECT id,trip_id,state,amount_cents,currency,review_note,created_at FROM plan_orders WHERE state<>'pending' ORDER BY created_at DESC LIMIT 100")).rows,
+    partnerClicks:(await ctx.db.query('SELECT provider,count(*)::int AS clicks FROM partner_clicks GROUP BY provider')).rows}),{auth:'admin'});
+  r.get('/api/admin/review-orders/:orderId/plan', async c => {
+    const o=(await ctx.db.query<{user_id:string;trip_id:string}>("SELECT user_id,trip_id FROM plan_orders WHERE id=$1 AND state IN ('paid','reviewing','delivered')",[c.params.orderId])).rows[0];
+    if(!o?.user_id||!o.trip_id)throw new HttpError(404,'not_found','Review trip unavailable.');
+    const d=await trips.getTripDetail(ctx,o.user_id,o.trip_id);
+    return {trip:d.trip,stops:d.stops,days:d.days};
+  },{auth:'admin'});
+  r.post('/api/admin/review-orders/:orderId/deliver', c => fulfillReview(ctx,c.params.orderId,v.object({note:v.string({min:20,max:20000})}).parse(c.body).note),{auth:'admin'});
 
   // ---------- admin ----------
   r.get('/api/admin/readiness', () => admin.readiness(ctx), { auth: 'admin' });

@@ -315,3 +315,6 @@ progress { width: min(100%, 24rem); accent-color: var(--accent); }
 .offer .actions, .panel > .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .8rem 0; }
 .offer details { margin: .8rem 0; }
 .offer .price { overflow-wrap: anywhere; }
+
+.review-note { white-space: pre-wrap; }
+.site-footer { padding-bottom: 2rem; }

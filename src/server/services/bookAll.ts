@@ -61,9 +61,9 @@ export async function bookingPlan(ctx: AppContext, userId: string, tripId: strin
   const offers = (await ctx.db.query<any>(`SELECT id, kind, stop_id, provider, data, total_amount, currency, role, explanation, selected, quoted_at FROM offers WHERE trip_id=$1 AND (role IS NOT NULL OR selected) ORDER BY quoted_at DESC`, [tripId])).rows;
   const reservations = (await ctx.db.query<any>(`SELECT kind, provider_name, confirmation_code, start_at, details FROM reservations WHERE trip_id=$1 AND user_id=$2`, [tripId, userId])).rows;
   const advice=tripAdvice(trip,stops,await journeyPreferences(ctx,tripId),offers.some(o=>o.kind==='flight'&&o.selected));
-  const ground=['car','train','bus'].includes(advice.mode);
+  const ground=['car','rental','train','bus'].includes(advice.mode);
   const items: BookItem[] = [];
-  if(ground&&trip.origin&&trip.startDate&&trip.endDate&&stops[0])items.push({key:'journey:ground',section:advice.mode==='car'?'car':'transport',title:advice.mode==='car'?`Rental collection near ${cityOf(trip.origin)}`:`${advice.mode} tickets to ${cityOf(stops[0].place)}`,subtitle:`${trip.startDate} → ${trip.endDate} · ${trip.adults} travellers`,status:'to_book',options:[],links:advice.mode==='car'?carLinks(null,cityOf(trip.origin),trip.startDate,trip.endDate):[transportLink(cityOf(trip.origin),cityOf(stops[0].place))],note:'Based on your travel preference or provisional regional advice. Check complete group cost, dated availability, return hours and cross-border conditions. Not a confirmed booking.'});
+  if(ground&&trip.origin&&trip.startDate&&trip.endDate&&stops[0])items.push({key:'journey:ground',section:['car','rental'].includes(advice.mode)?'car':'transport',title:advice.mode==='rental'?`Rental collection near ${cityOf(trip.origin)}`:advice.mode==='car'?`Own-car journey to ${cityOf(stops[0].place)}`:`${advice.mode} tickets to ${cityOf(stops[0].place)}`,subtitle:`${trip.startDate} → ${trip.endDate} · ${trip.adults} travellers`,status:advice.mode==='car'?'optional':'to_book',options:[],links:advice.mode==='rental'?carLinks(null,cityOf(trip.origin),trip.startDate,trip.endDate):[transportLink(cityOf(trip.origin),cityOf(stops[0].place))],note:'Based on your travel preference or provisional regional advice. Check complete group cost, dated availability, return hours and cross-border conditions. Not a confirmed booking.'});
   const booked = (kind: string) => reservations.filter((r) => r.kind === kind);
   const fromIata = iataOf(trip.origin);
   const firstStop = stops[0]; const lastStop = stops[stops.length - 1];
@@ -111,7 +111,7 @@ export async function bookingPlan(ctx: AppContext, userId: string, tripId: strin
     const far = (await ctx.db.query<any>(`SELECT i.title, i.venue FROM itinerary_items i JOIN itinerary_days d ON d.id=i.day_id WHERE d.trip_id=$1 AND d.stop_id=$2 AND i.kind IN ('hike','activity') AND i.venue IS NOT NULL`, [tripId, s.id])).rows
       .filter((r) => typeof r.venue?.lat === 'number' && haversineKm(s.place, r.venue) > 15);
     const pick = s.arriveDate; const drop = s.departDate > s.arriveDate ? s.departDate : addDays(s.arriveDate, 1);
-    if(advice.mode!=='car') out.push({ key: `car:${s.id}`, section: 'car', title: `Car rental in ${city}`, subtitle: `${pick} → ${drop}`, status: far.length ? 'to_book' : 'optional', options: [],
+    if(!['car','rental'].includes(advice.mode)) out.push({ key: `car:${s.id}`, section: 'car', title: `Car rental in ${city}`, subtitle: `${pick} → ${drop}`, status: far.length ? 'to_book' : 'optional', options: [],
       links: carLinks(ap?.iata ?? null, city, pick, drop),
       note: far.length ? `Recommended: ${far.slice(0, 3).map((r) => r.title).join(', ')} ${far.length > 1 ? 'are' : 'is'} more than 15 km from ${city}. Links open sorted by price; live car prices are not loaded here (no free price source).` : 'Optional: your plan stays near the city, where public transport is usually cheaper. Links open car-rental comparisons sorted by price; live car prices are not loaded here (no free price source).' });
     return out;

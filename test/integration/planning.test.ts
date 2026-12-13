@@ -248,7 +248,7 @@ test('saved car journey drives itinerary timing, booking checklist and date-awar
     assert.ok(detail.days.slice(0,2).some((d:any)=>d.items.some((i:any)=>i.title.includes('Christmas market'))));
     const checklist=(await c.get(`/api/trips/${id}/book`)).body;
     assert.ok(!checklist.items.some((i:any)=>i.section==='flights'));
-    assert.ok(checklist.items.some((i:any)=>i.title.includes('Rental collection near Brussels')));
+    assert.ok(checklist.items.some((i:any)=>i.title.includes('Own-car journey to Strasbourg')));
     const user=(await h.ctx.db.query<any>('SELECT id FROM users WHERE email=$1',['traveller@example.com'])).rows[0];
     const {buildPretripParams}=await import('../../src/server/services/notifications.ts');
     const params=await buildPretripParams(h.ctx,user.id,id,false);

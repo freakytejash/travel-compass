@@ -21,7 +21,7 @@ test('Brussels–Prague rental draft survives unavailable venue and transport fe
     const id = created.body.id;
     assert.equal((await c.get(`/api/trips/${id}`)).body.travelAdvice.mode, 'rental');
     const season = await c.get(`/api/trips/${id}/seasonal`);
-    assert.equal(season.body[0].verified, true);
+    assert.equal(season.body[0].verified, false);
     assert.equal(season.body[0].pragueMarkets.length, 3);
     const transport = await c.post(`/api/trips/${id}/transport`, { legIndex: 0, time:'08:00' });
     assert.equal(transport.status, 503, JSON.stringify(transport.body));
@@ -33,9 +33,9 @@ test('Brussels–Prague rental draft survives unavailable venue and transport fe
     assert.equal(result.body.days.length, 4, JSON.stringify(result.body.trip));
     assert.equal(result.body.trip.planStatus, 'incomplete');
     const items = result.body.days.flatMap((day: any) => day.items);
-    const markets = items.filter((item: any) => item.title.includes('Christmas Market') && item.sources.some((source: any) => source.provider === 'official_event'));
+    const markets = items.filter((item: any) => item.title.includes('Christmas Market') && item.sources.some((source: any) => source.provider === 'curated_event'));
     assert.deepEqual(markets.map((item: any) => item.title), ['Old Town Square Christmas Market', 'Wenceslas Square Christmas Market']);
-    assert(items.some((item: any) => ['Maitrea', 'Lehká hlava'].includes(item.venue?.name) && item.sources.some((source: any) => source.provider === 'official_venue')));
+    assert(items.some((item: any) => ['Maitrea', 'Lehká hlava'].includes(item.venue?.name) && item.sources.some((source: any) => source.provider === 'curated_venue')));
     assert(items.some((item: any) => item.kind === 'travel' && /rental car/.test(item.title)));
     assert.equal((await c.get(`/api/trips/${id}/notifications`)).body.length, 0);
   } finally { await h.close(); }

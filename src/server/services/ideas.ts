@@ -165,7 +165,7 @@ export async function chooseIdea(ctx: AppContext, userId: string, id: string, in
   await ctx.db.query('UPDATE trip_ideas SET chosen_trip_id=$2 WHERE id=$1', [id, trip.id]);
   const started: string[] = [];
   const advice=tripAdvice(trip,[{place}]);
-  const kinds: ('flight'|'stay')[]=['car','train','bus'].includes(advice.mode)?['stay']:['flight','stay'];
+  const kinds: ('flight'|'stay')[]=['car','rental','train','bus'].includes(advice.mode)?['stay']:['flight','stay'];
   for (const kind of kinds) {
     try { await searches.startSearch(ctx, userId, trip.id, kind); started.push(kind); } catch (e) { await recordError(ctx, 'ideas.choose', e as Error, { kind }); }
   }

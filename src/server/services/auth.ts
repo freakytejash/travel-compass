@@ -172,6 +172,8 @@ export async function exportAccount(ctx: AppContext, userId: string) {
     itineraryItems: await one('SELECT i.* FROM itinerary_items i JOIN itinerary_days d ON d.id=i.day_id JOIN trips t ON t.id=d.trip_id WHERE t.user_id=$1'),
     researchSources: await one('SELECT r.* FROM research_sources r JOIN trips t ON t.id=r.trip_id WHERE t.user_id=$1'),
     offers: await one('SELECT o.* FROM offers o JOIN trips t ON t.id=o.trip_id WHERE t.user_id=$1'),
+    reviewOrders: await one('SELECT id,trip_id,state,amount_cents,currency,review_note,created_at FROM plan_orders WHERE user_id=$1'),
+    transportQuotes: await one('SELECT * FROM transport_quotes WHERE user_id=$1'),
     reservations: await one('SELECT * FROM reservations WHERE user_id=$1'),
     notificationChannel: (await one('SELECT phone_e164, verified_at, opted_in_at, opted_out_at, share_booking_refs, pretrip_briefing, daily_schedule, daily_time, pretrip_time FROM notification_channels WHERE user_id=$1'))[0] ?? null,
     notifications: await one('SELECT kind, scheduled_for, status, body_preview, created_at FROM notifications WHERE user_id=$1'),
@@ -187,5 +189,6 @@ export async function deleteAccount(ctx: AppContext, userId: string) {
     try { const t = ctx.sealer?.open(c.refresh_token_enc ?? c.access_token_enc); if (t) await googleOAuth(ctx).revoke(t); } catch { /* best effort */ }
   }
   await ctx.db.query(`UPDATE jobs SET status='cancelled' WHERE status='queued' AND payload->>'userId' = $1`, [userId]);
+  await ctx.db.query('UPDATE plan_orders SET review_note=NULL,checkout_url=NULL WHERE user_id=$1',[userId]);
   await ctx.db.query('DELETE FROM users WHERE id=$1', [userId]);
 }

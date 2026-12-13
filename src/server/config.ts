@@ -23,9 +23,15 @@ export function loadConfig() {
   const env = str('NODE_ENV', 'development')!;
   // On Render, RENDER_EXTERNAL_URL is set automatically to the service's https address.
   const appUrl = str('APP_URL', str('RENDER_EXTERNAL_URL', 'http://localhost:3000'))!.replace(/\/$/, '');
+  const commercial = bool('COMMERCIAL_MODE', false);
   const freeFlights = !str('DUFFEL_ACCESS_TOKEN') && !!str('SERPAPI_API_KEY');
   const cfg = {
     env,
+    launch: { commercial, operatorName: str('OPERATOR_NAME'), operatorAddress: str('OPERATOR_ADDRESS'), supportEmail: str('SUPPORT_EMAIL'),
+      policiesApproved: bool('POLICIES_APPROVED', false), independentWorker: bool('INDEPENDENT_WORKER_ENABLED', false) },
+    commerce: { enabled: bool('COMMERCE_ENABLED', false), stripeKey: str('STRIPE_SECRET_KEY'), webhookSecret: str('STRIPE_WEBHOOK_SECRET'),
+      live: bool('STRIPE_LIVE_MODE', false), reviewPriceCents: num('REVIEW_PRICE_CENTS', 1500), refundPolicy: str('REFUND_POLICY'),
+      bookingUrl: str('BOOKING_PARTNER_URL'), viatorUrl: str('VIATOR_PARTNER_URL') },
     isProd: env === 'production',
     port: num('PORT', 3000),
     appUrl,
@@ -45,7 +51,7 @@ export function loadConfig() {
     duffel: { token: str('DUFFEL_ACCESS_TOKEN'), staysEnabled: bool('DUFFEL_STAYS_ENABLED', false), linksEnabled: bool('DUFFEL_LINKS_ENABLED', false), webhookSecret: str('DUFFEL_WEBHOOK_SECRET') },
     booking: { token: str('BOOKING_DEMAND_API_TOKEN'), affiliateId: str('BOOKING_AFFILIATE_ID'), baseUrl: str('BOOKING_DEMAND_BASE_URL', 'https://demandapi.booking.com/3.1')! },
     googleMaps: { apiKey: str('GOOGLE_MAPS_API_KEY') },
-    openMeteo: { apiKey: str('OPEN_METEO_API_KEY'), allowFreeTier: bool('OPEN_METEO_ALLOW_FREE_TIER', !(env === 'production')) },
+    openMeteo: { apiKey: str('OPEN_METEO_API_KEY'), allowFreeTier: !commercial && bool('OPEN_METEO_ALLOW_FREE_TIER', !(env === 'production')) },
     anthropic: { apiKey: str('ANTHROPIC_API_KEY'), model: str('ANTHROPIC_MODEL', 'claude-sonnet-5-5')!, dailyBudgetUsd: num('AI_DAILY_BUDGET_USD', 25), perUserDailyBudgetUsd: num('AI_PER_USER_DAILY_BUDGET_USD', 1.5), inputUsdPerMTok: num('AI_INPUT_USD_PER_MTOK', 3), outputUsdPerMTok: num('AI_OUTPUT_USD_PER_MTOK', 15) },
     research: { braveApiKey: str('BRAVE_SEARCH_API_KEY') },
     // ---- Free providers ----
@@ -56,7 +62,7 @@ export function loadConfig() {
     telegram: { token: str('TELEGRAM_BOT_TOKEN'), username: str('TELEGRAM_BOT_USERNAME'), webhookSecret: str('TELEGRAM_WEBHOOK_SECRET', str('TELEGRAM_BOT_TOKEN') && str('TOKEN_ENCRYPTION_KEY') ? createHash('sha256').update(`${str('TELEGRAM_BOT_TOKEN')}|${str('TOKEN_ENCRYPTION_KEY')}`).digest('hex').slice(0, 48) : undefined), mode: (str('TELEGRAM_MODE', 'polling') as 'polling' | 'webhook') },
     userAgent: `TravelCompass/1.0 (+${appUrl})`,
     // Free personal WhatsApp via CallMeBot (each user brings their own CallMeBot key for their own number).
-    callmebotEnabled: bool('CALLMEBOT_ENABLED', true),
+    callmebotEnabled: !commercial && bool('CALLMEBOT_ENABLED', true),
     holidaysUrl: str('HOLIDAYS_API_URL', 'https://date.nager.at/api/v3')!,
     whatsapp: { token: str('WHATSAPP_ACCESS_TOKEN'), phoneNumberId: str('WHATSAPP_PHONE_NUMBER_ID'), appSecret: str('WHATSAPP_APP_SECRET'), verifyToken: str('WHATSAPP_WEBHOOK_VERIFY_TOKEN'), graphVersion: str('WHATSAPP_GRAPH_VERSION', 'v23.0')!,
       templates: { verification: str('WHATSAPP_TEMPLATE_VERIFICATION', 'tc_verification_code')!, pretrip: str('WHATSAPP_TEMPLATE_PRETRIP', 'tc_pretrip_briefing')!, daily: str('WHATSAPP_TEMPLATE_DAILY', 'tc_daily_schedule')! }, templateLanguage: str('WHATSAPP_TEMPLATE_LANGUAGE', 'en')! },
@@ -108,7 +114,7 @@ export function integrationReadiness(c: Config): IntegrationInfo[] {
     mk('google_login', 'Google sign-in', 'Sign in with Google', false, [['GOOGLE_CLIENT_ID', c.google.clientId], ['GOOGLE_CLIENT_SECRET', c.google.clientSecret]], ['Google OAuth consent screen (testing mode is fine for personal use)']),
     // Flights: Duffel (booking provider) or SerpApi Google Flights (free 250 searches/month)
     mk('duffel_flights', 'Duffel Flights', 'Live bookable flight offers', !serp, [['DUFFEL_ACCESS_TOKEN', c.duffel.token]], ['Duffel live-mode account (KYC) for real bookings']),
-    mk('serpapi', 'SerpApi — Google Flights & Hotels (free 250/month)', 'Current flight and hotel prices from Google, seller handoff', !duffel, [['SERPAPI_API_KEY', c.serpapi.apiKey]], ['Free plan: personal use; SerpApi branding/terms apply']),
+    mk('serpapi', 'SerpApi — Google Flights & Hotels (free 250/month)', 'Current flight and hotel prices from Google, seller handoff', !duffel, [['SERPAPI_API_KEY', c.serpapi.apiKey]], ['Confirm your plan permits your usage; SerpApi terms and branding apply']),
     mk('geo_free', 'Photon + OurAirports + Open-Meteo time zones', 'Free city/airport search (used when Duffel is not configured)', !duffel, []),
     mk('duffel_stays', 'Duffel Stays', 'Live hotel/hostel rates', false, [['DUFFEL_ACCESS_TOKEN', c.duffel.token], ['DUFFEL_STAYS_ENABLED', c.duffel.staysEnabled]], ['Duffel Stays access approval']),
     mk('booking_com', 'Booking.com Demand API', 'Live accommodation availability with redirect handoff', false, [['BOOKING_DEMAND_API_TOKEN', c.booking.token], ['BOOKING_AFFILIATE_ID', c.booking.affiliateId]], ['Booking.com affiliate partnership']),

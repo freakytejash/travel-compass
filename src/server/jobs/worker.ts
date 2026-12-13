@@ -82,7 +82,7 @@ export async function housekeeping(ctx: AppContext) {
 export class Worker {
   private ctx: AppContext; private running = false; private timer?: NodeJS.Timeout; private active = 0; private lastPoll = 0; private lastHousekeeping = '';
   private tickFn: (() => Promise<void>) | null = null;
-  private concurrency: number;
+  private concurrency: number; private heartbeatAt=0;
   constructor(ctx: AppContext, concurrency = 4) { this.ctx = ctx; this.concurrency = concurrency; }
   start() {
     if (this.running) return;
@@ -90,6 +90,11 @@ export class Worker {
     const tick = async () => {
       if (!this.running) return;
       try {
+        if (Date.now()-this.heartbeatAt>60000) {
+          await this.ctx.db.query(`INSERT INTO kv_state(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`,
+            [this.ctx.cfg.runWorkerInProcess?'worker:in_process':'worker:independent',{at:this.ctx.now().toISOString()}]);
+          this.heartbeatAt=Date.now();
+        }
         // Scheduler: one housekeeping job per hour across all instances (dedupe key).
         const hour = this.ctx.now().toISOString().slice(0, 13);
         if (hour !== this.lastHousekeeping) {
@@ -124,7 +129,7 @@ export class Worker {
    * is not kept awake by polling.
    */
   private async idleDelay(claimed: number): Promise<number> {
-    const max = this.ctx.cfg.workerIdleMaxSeconds * 1000;
+    const max = Math.min(this.ctx.cfg.workerIdleMaxSeconds * 1000, this.ctx.cfg.launch.independentWorker ? 60000 : Infinity);
     if (max <= 1000 || claimed > 0 || this.active > 0) return 1000;
     if (this.ctx.cfg.telegram.mode === 'polling' && this.ctx.providers.telegram?.configured()) return 3000;
     const next = await nextDueAt(this.ctx.db);

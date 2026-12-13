@@ -49,11 +49,11 @@ interface StopResearch {
 function placeKey(p: PlaceResult) { return p.placeId; }
 
 async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile: Profile, exclude: Set<string>): Promise<StopResearch> {
-  const seasonal = await seasonalContext(stop.place,stop.arriveDate,stop.departDate);
+  const seasonal = await seasonalContext(stop.place,stop.arriveDate,stop.departDate,ctx.now());
   const near = { lat: stop.place.lat, lng: stop.place.lng, radiusM: 8000 };
   const city = stop.place.cityName ?? stop.place.name.replace(/\s*\([A-Z]{3}\)$/, '');
   const diet = profile.diet === 'none' ? '' : profile.diet;
-  const guide = pragueGuide(stop.place);
+  const guide = pragueGuide(stop.place,ctx.now());
   const warnings: string[] = []; const optionalNotes:string[]=[];
   const placesReady = ctx.providers.places.configured();
   if (!placesReady) warnings.push('Live venue suggestions are unavailable. Review the sourced guide choices and confirm venue hours.');
@@ -210,9 +210,9 @@ function buildDay(date: string, stop: Stop, r: StopResearch, sel: AiPlan, dayPla
     const place = pragueMarketPlace(market);
     candidates.unshift({ key: place.placeId, kind: 'activity', priority: 100, title: market.name,
       venue: venueFrom(place), durationMinutes: 75, outdoor: true, openWindows: market.hours ? [market.hours] : null,
-      bookingRequired: 'no', why: 'Official Christmas market dates overlap this itinerary day.',
+      bookingRequired: 'no', why: season.provenance==='runtime'?'Official structured event dates overlap this itinerary day.':'Curated Christmas market dates overlap this itinerary day; not rechecked live.',
       uncertainty: 'Check the official programme for daily hours and ask stalls about vegetarian ingredients.',
-      sources: [{ url: season.sourceUrl!, title: 'Prague City Tourism · Christmas markets', provider: 'official_event', retrievedAt: season.retrievedAt }],
+      sources: [{ url: season.sourceUrl!, title: 'Prague City Tourism · Christmas markets', provider: season.provenance==='runtime'?'runtime_event':'curated_event', retrievedAt: season.retrievedAt }],
       retrievedAt: season.retrievedAt });
   }
 
@@ -248,7 +248,7 @@ function buildDay(date: string, stop: Stop, r: StopResearch, sel: AiPlan, dayPla
       const osm = p.placeId.startsWith('osm:');
       const fullyVeg = /diet:(vegetarian|vegan)=only/.test(p.facts ?? '');
       const wiki = p.placeId.startsWith('wikivoyage:');
-      const listed = wiki && p.servesVegetarianFood ? 'Wikivoyage mentions vegetarian/vegan food; confirm current options with the venue. ' : !p.servesVegetarianFood ? '' : fullyVeg ? 'Fully vegetarian/vegan venue according to OpenStreetMap (community-maintained). ' : osm ? 'OpenStreetMap lists vegetarian options. ' : 'Google Places lists vegetarian options. ';
+      const listed = p.placeId.startsWith('prague-guide:') ? 'Curated venue research lists vegetarian food; confirm the current menu and holiday hours. ' : wiki && p.servesVegetarianFood ? 'Wikivoyage mentions vegetarian/vegan food; confirm current options with the venue. ' : !p.servesVegetarianFood ? '' : fullyVeg ? 'Fully vegetarian/vegan venue according to OpenStreetMap (community-maintained). ' : osm ? 'OpenStreetMap lists vegetarian options. ' : 'Google Places lists vegetarian options. ';
       const dietNote = profile.diet === 'none' ? '' : `${listed}${venueDietNote(dishes.map((d) => d.dietStatus), profile.diet)}`;
       const allergyNote = profile.allergies.length ? ` Tell staff about your allergies (${profile.allergies.join(', ')}); allergen information is not verified.` : '';
       meals.push({ meal, venue: venueFrom(p, { dishes }), openWindows: windowsForDate(p.weekdayDescriptions, date), bookingRequired: p.reservable ? 'recommended' : 'unknown',

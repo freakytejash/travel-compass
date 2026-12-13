@@ -21,8 +21,8 @@ import { WikimediaResearch } from './wikimedia.ts';
  * SerpApi (Google Flights/Hotels), Photon + OurAirports, OpenStreetMap, Wikivoyage/Wikipedia, Groq/Ollama, Telegram.
  */
 export function buildProviders(c: Config, budget: BudgetCheck, quota: QuotaGuard = async () => {}): Providers {
-  configureOpenMeteoTz(c.openMeteo.apiKey);
-  const geo = new FreeGeo({ airportsUrl: c.geo.airportsUrl, dataDir: c.geo.dataDir, photonUrl: c.geo.photonUrl });
+  configureOpenMeteoTz(c.openMeteo.apiKey,c.openMeteo.allowFreeTier);
+  const geo = new FreeGeo({ airportsUrl: c.geo.airportsUrl, dataDir: c.geo.dataDir, photonUrl: c.geo.photonUrl,openMeteoApiKey:c.openMeteo.apiKey,openMeteoAllowFree:c.openMeteo.allowFreeTier });
   const aiPrice = { in: c.anthropic.inputUsdPerMTok, out: c.anthropic.outputUsdPerMTok };
   return {
     flights: c.duffel.token ? new DuffelFlights(c.duffel.token) : new SerpApiFlights(c.serpapi.apiKey, geo, quota, c.serpapi.gl),

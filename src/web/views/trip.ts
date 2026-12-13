@@ -1,3 +1,4 @@
+import { sourceFreshness } from '../../shared/sourceFreshness.ts';
 import { BRUSSELS_PICKUPS, isBrussels, isBrusselsPrague, isPrague, mapDirections, PRAGUE_ROAD } from '../../shared/prague.ts';
 // Trip workspace: stops & dates (autosave), destination ideas, flights, stays, flexible dates, itinerary, bookings, reminders.
 import { ApiError, get, patch, post, put, waitForSearch } from '../api.ts';
@@ -105,14 +106,18 @@ function smartTripPanel(c:TabCtx){
   const mode=h('select',{},...(['auto','car','rental','train','bus','flight'] as const).map(m=>h('option',{value:m,selected:m===j.mode},m==='auto'?'Smart suggestion':m==='car'?'Drive your car':m==='rental'?'Rental car':m==='train'?'Train':m==='bus'?'Bus / coach':'Flight')));
   const depart=h('input',{type:'time',value:j.departTime}),back=h('input',{type:'time',value:j.returnTime});
   const seasonal=h('div',null,loading('Checking seasonal context and official dates…'));
-  void get(`/api/trips/${c.id}/seasonal`).then((items:any[])=>{if(c.alive())replace(seasonal,...items.map(s=>h('div',{class:'notice info'},h('strong',null,`${s.theme} · ${s.verified?'official dates checked':'dates need confirmation'}`),...s.notes.map((n:string)=>h('p',{class:'small'},n)),extLink(s.sourceUrl,'Official dates and access advice'),extLink(s.researchUrl,'Research seasonal events for these dates'))));}).catch(e=>{if(c.alive())replace(seasonal,h('p',{class:'hint'},'Seasonal research is unavailable. Verify official event dates before booking.'));});
+  void get(`/api/trips/${c.id}/seasonal`).then((items:any[])=>{if(c.alive())replace(seasonal,...items.map(s=>h('div',{class:'notice info'},h('strong',null,`${s.theme} · ${s.provenance==='curated'?'curated guide — not refreshed live':s.verified?'official page retrieved — recheck before travel':'dates need confirmation'}`),h('p',{class:'small'},`${s.provenance==='curated'?'Last checked':'Source retrieved'} ${fmtDateTime(s.retrievedAt)}${s.expiresAt?` · recheck by ${fmtDateTime(s.expiresAt)}`:''}`),...s.notes.map((n:string)=>h('p',{class:'small'},n)),extLink(s.sourceUrl,'Official dates and access advice'),extLink(s.researchUrl,'Research seasonal events for these dates'))));}).catch(e=>{if(c.alive())replace(seasonal,h('p',{class:'hint'},'Seasonal research is unavailable. Verify official event dates before booking.'));});
+  const seasonalRefresh=h('button',{class:'ghost small',on:{click:async()=>{
+    seasonalRefresh.disabled=true;
+    try{const items=await post(`/api/trips/${c.id}/seasonal/refresh`);if(c.alive()){const verified=items.some((x:any)=>x.provenance==='runtime');toast(verified?'Official dates retrieved. Regenerate to use them.':'Could not verify new official dates. Curated labels and check dates are unchanged.');await c.refresh();}}catch(e){if(c.alive())toast((e as Error).message,'error');}finally{seasonalRefresh.disabled=false;}
+  }}},'Recheck official event sources');
   const routeGuide = rentalRouteGuide(t.origin, c.detail.stops.map((stop: any) => stop.place), t.startDate);
   const rentalOut=h('div');const rentalButton=h('button',{class:'secondary',on:{click:async()=>{rentalButton.disabled=true;replace(rentalOut,loading('Finding rental pickup branches near your origin…'));try{const r=await post(`/api/trips/${c.id}/rental-pickups`);if(c.alive())replace(rentalOut,h('p',{class:'hint'},r.note),h('p',{class:'small'},`Checked ${fmtDateTime(r.retrievedAt)}`),...r.locations.map((p:any)=>h('article',{class:'notice info'},h('strong',null,p.name),h('p',null,p.address),h('p',{class:'small'},`${p.distanceKm} km from origin${p.rating!==null?` · map rating ${p.rating}/5`:''}`),h('p',{class:'small'},`Published regular hours: ${p.hours}. Holiday hours need confirmation.`),extLink(p.website,'Check dated rental quote'),extLink(p.mapsUrl,'Pickup location / directions'))),r.locations.length?null:h('p',null,'No verified pickup locations returned. Use the map search below.'));}catch(e){if(c.alive())replace(rentalOut,errorBox(e));}finally{rentalButton.disabled=false;}}}},'Find live rental pickup locations');
   return h('section',{class:'panel'},h('h2',null,'Smart trip briefing'),h('div',{class:'notice info'},h('strong',null,advice?.title??'Choose how to travel'),h('p',null,advice?.reason),h('p',{class:'hint'},advice?.note),h('a',{href:`/trips/${c.id}?tab=transport`},'Compare live group prices and journey times')),
     h('div',{class:'grid3'},field('How will you travel?',mode),field('Leave origin (origin local time)',depart),field('Leave last destination (local time)',back)),
     h('button',{class:'primary',on:{click:async()=>{try{await put(`/api/trips/${c.id}/journey`,{mode:mode.value,departTime:depart.value,returnTime:back.value});toast('Transport saved. Regenerate the itinerary to update travel times.');await c.refresh();}catch(e){toast((e as Error).message,'error');}}}},'Save travel preference'),
     h('details',{open:advice?.mode==='car'||advice?.mode==='rental'},h('summary',null,'Car rental: where to collect and what to compare'),h('p',{class:'hint'},`Collect near ${t.origin?.cityName??t.origin?.name??'your origin'}, then compare city branches with airport branches. The live search uses one request from your existing allowance; no rental price is claimed without a dated quote.`),routeGuide,rentalButton,rentalOut,extLink(`https://www.google.com/maps/search/?${new URLSearchParams({api:'1',query:`car rental ${t.origin?.cityName??t.origin?.name??''}`})}`,'Search pickup branches on Maps'),extLink(`https://www.kayak.com/cars/${encodeURIComponent(t.origin?.cityName??t.origin?.name??'')}/${t.startDate}/${t.endDate}?sort=price_a`,'Compare rentals for these dates'),h('p',{class:'small'},'Include all rental days, fuel, tolls, parking, insurance, mileage and cross-border fees. Check licence eligibility, driver age, deposit/card requirements and Christmas pickup/return opening hours.')),
-    seasonal);
+    seasonalRefresh,seasonal);
 }
 
 function rentalRouteGuide(origin: Place | null, stops: Place[], startDate?: string) {
@@ -149,7 +154,7 @@ function planTab(c: TabCtx) {
   } } }, t.planStatus === 'failed' || t.planStatus === 'incomplete' ? 'Retry venue research' : c.detail.days.length ? 'Regenerate whole plan' : 'Generate plan');
   const days = c.detail.days.map((d: any) => dayCard(c, d));
   replace(c.root, smartTripPanel(c), h('section', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical daily guide, built from current sources.')), h('div', { class: 'row' }, gen,
+    h('div', { class: 'panel-head' }, h('div', null, h('h2', null, 'Day by day'), h('p', { class: 'small muted' }, 'A practical guide with source dates. Curated listings and live retrievals are labelled separately.')), h('div', { class: 'row' }, gen,
       h('button', { class: 'secondary', disabled: !days.length || ['completed','cancelled'].includes(t.status), on: { click: async () => {
         try { const r = await post(`/api/trips/${c.id}/finalize`, {}); const ch = r.channel;
           toast(ch?.verified && ch?.optedIn && ['callmebot','telegram'].includes(ch.kind) ? 'Plan finalized — confirmation queued and reminders scheduled' : 'Plan finalized. Connect and enable WhatsApp or Telegram in Reminders to receive messages.'); await c.refresh();
@@ -237,7 +242,7 @@ function itemRow(c: TabCtx, d: any, it: any, otherDays: any[]) {
       v?.openingHours?.length ? h('details', { class: 'small' }, h('summary', null, 'Source-listed hours · reconfirm before visiting'), h('ul', null, ...v.openingHours.map((x: string) => h('li', null, x)))) : null,
       v?.dishes?.length ? h('ul', { class: 'dishes' }, ...v.dishes.map((x: any) => h('li', null, x.name, ' ', badge(x.dietStatus === 'confirmed' ? 'menu-labelled' : x.dietStatus === 'likely' ? 'check stock/sauce' : 'unconfirmed', x.dietStatus === 'confirmed' ? 'ok' : 'warn'), h('span', { class: 'small muted' }, ` ${x.note}`)))) : null,
       it.uncertainty ? h('p', { class: 'uncertainty' }, it.uncertainty) : null,
-      it.sources?.length ? h('p', { class: 'sources small' }, 'Sources: ', ...it.sources.flatMap((s: any, i: number) => [i ? ', ' : '', extLink(s.url, s.title || s.provider)]), it.retrievedAt ? ` · retrieved ${fmtDateTime(it.retrievedAt)}` : '') : null,
+      it.sources?.length ? h('p', { class: 'sources small' }, 'Sources: ', ...it.sources.flatMap((s: any, i: number) => [i ? ', ' : '', extLink(s.url, `${s.title || s.provider} · ${sourceFreshness(s).label} · ${fmtDateTime(s.retrievedAt)}`)]), it.retrievedAt ? ` · retrieved ${fmtDateTime(it.retrievedAt)}` : '') : null,
       actions));
 }
 

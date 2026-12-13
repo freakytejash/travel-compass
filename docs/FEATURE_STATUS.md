@@ -1,3 +1,7 @@
+# Current update — 13 December 2026
+
+See [LAUNCH_SETUP.md](LAUNCH_SETUP.md) for the current customer behavior, commercial launch gates, optional review payments, affiliate tracking and acceptance-test coverage. Older sections below are historical and may describe superseded labels or limitations. Strict build and all 139 automated tests passed on this revision, including disposable-PostgreSQL acceptance flows for rental, rail and flight with two stays. These use simulated providers. No commercial accounts or new paid hosting were activated.
+
 # Feature status
 
 Status updated 2026-12-02. Current audit: [REVIEW_2026-12-02.md](REVIEW_2026-12-02.md).

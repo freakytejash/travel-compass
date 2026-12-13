@@ -113,9 +113,21 @@ function selfTestPanel() {
 export async function adminView(root: HTMLElement) {
   replace(root, loading());
   try {
-    const [ready, usage, notif, errs, health, stats] = await Promise.all(['readiness', 'usage', 'notifications', 'errors', 'health', 'stats'].map((p) => get(`/api/admin/${p}`)));
+    const [ready, usage, notif, errs, health, stats, launch, commerce] = await Promise.all(['readiness', 'usage', 'notifications', 'errors', 'health', 'stats','launch','review-orders'].map((p) => get(`/api/admin/${p}`)));
     const statusBadge = (i: any) => i.status === 'configured' ? (i.verifiedLive ? badge('Configured · verified live', 'ok') : badge('Configured · not yet verified live', 'warn')) : i.status === 'disabled' ? badge('Disabled', 'muted') : badge('Awaiting credentials', 'bad');
     replace(root, h('div', { class: 'page wide' }, h('h1', null, 'Administration'), selfTestPanel(),
+      h('section',{class:'panel'},h('h2',null,'Commercial launch checklist'),badge(launch.ready?'Configured — live checks still required':'Not ready for paid launch',launch.ready?'info':'warn'),
+        h('ul',null,...launch.checks.map((x:any)=>h('li',null,badge(x.ok?'Configured':'Action needed',x.ok?'ok':'warn'),` ${x.key}: ${x.detail}`))),
+        h('p',{class:'small'},`Independent worker last seen: ${fmtDateTime(launch.independentWorkerLastSeen)}`),...launch.limits.map((x:string)=>h('p',{class:'hint'},x))),
+      h('section',{class:'panel'},h('h2',null,'Paid reviews & partner clicks'),h('p',{class:'small'},'Partner clicks are outbound visits, not confirmed bookings or earned commission.'),
+        ...commerce.partnerClicks.map((p:any)=>h('p',null,`${p.provider}: ${p.clicks} outbound clicks`)),
+        ...commerce.orders.map((o:any)=>{
+          const note=h('textarea',{rows:6,'aria-label':'Written itinerary review',maxlength:20000,value:o.review_note??''});
+          const plan=h('div');
+          const status=h('p',null,`${o.state} · ${fmtMoney(o.amount_cents/100,o.currency)}`);
+          const deliver=h('button',{class:'secondary',on:{click:async()=>{try{await post(`/api/admin/review-orders/${o.id}/deliver`,{note:note.value});status.textContent='Review delivered to the customer’s review page';deliver.disabled=true;}catch(e){toast((e as Error).message,'error');}}}},'Deliver written review');
+          return h('article',{class:'notice info'},status,h('button',{class:'ghost',on:{click:async()=>{try{const d=await get(`/api/admin/review-orders/${o.id}/plan`);replace(plan,h('h3',null,d.trip.title),...d.days.map((day:any)=>h('div',null,h('strong',null,day.date),h('ul',null,...day.items.map((it:any)=>h('li',null,`${it.startLocal.slice(11,16)} ${it.title} · ${it.venue?.address??''}`))))));}catch(e){replace(plan,errorBox(e));}}}},'Read paid trip itinerary'),plan,['paid','reviewing'].includes(o.state)?h('div',null,note,deliver):h('p',null,o.review_note??''));
+        })),
       h('section', { class: 'panel' }, h('h2', null, 'Service health'), h('p', null, health.ok ? badge('Healthy', 'ok') : badge('Degraded', 'bad'), ` DB latency ${health.dbLatencyMs} ms · jobs overdue ${health.jobs?.overdue ?? '?'} · running ${health.jobs?.running ?? '?'} · dead (24h) ${health.jobs?.dead24h ?? '?'}`),
         h('p', { class: 'small' }, `Users ${stats.users} · trips ${stats.trips} · complete plans ${stats.complete_plans} · delivered messages ${stats.delivered_notifications} · provider-confirmed bookings ${stats.completed_bookings}`)),
       h('section', { class: 'panel' }, h('h2', null, 'Integration readiness'), h('p', { class: 'small' }, '“Verified live” means this deployment has recorded at least one successful call to the provider. Secrets are never shown here; set them in the platform secret manager.'),

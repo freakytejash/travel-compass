@@ -178,7 +178,7 @@ export async function buildPretripParams(ctx: AppContext, userId: string, tripId
       flightText=`${advice.mode==='auto'?'Transport to confirm':advice.mode} journey to ${stops[0]?.place.cityName??stops[0]?.place.name??trip.title} (planning assumption)`;
       checkin='Not applicable to ground transport; confirm tickets or rental collection instead';
       leave=journey.departTime;wake=addMinutesLocal(`${trip.startDate}T${leave}`,-profile.prepMinutes,trip.origin?.timeZone??profile.timeZone).slice(11,16);
-      transfer=advice.mode==='car'?`Driving estimate ${advice.estimatedDriveMinutes??'?'} minutes including a break allowance. Confirm pickup, traffic, fuel, cross-border fees and parking.`:'Confirm actual station/coach departure and transfer times before travelling.';
+      transfer=['car','rental'].includes(advice.mode)?`${advice.mode==='rental'?'Rental-car':'Own-car'} driving estimate ${advice.estimatedDriveMinutes??'?'} minutes including breaks${advice.mode==='rental'?' and collection allowance':''}. ${advice.mode==='rental'?'Confirm collection address/time, branch opening hours, licence, payment card, deposit, insurance and cross-border permission. ':''}Recheck traffic, fuel, tolls and parking.`:'Confirm actual station/coach departure and transfer times before travelling.';
     }
   }
   if (shareRefs && flightRes?.confirmation_code) flightText += ` · Ref ${flightRes.confirmation_code}`;
