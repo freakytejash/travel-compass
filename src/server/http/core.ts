@@ -111,7 +111,7 @@ export function securityHeaders(res: http.ServerResponse, isProd: boolean) {
   if (isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 }
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 export function serveStatic(publicDir: string, pathname: string, res: http.ServerResponse): boolean {
   const rel = pathname === '/' ? '/index.html' : pathname;

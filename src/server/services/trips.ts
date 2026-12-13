@@ -1,3 +1,4 @@
+import type { JourneyPreferences } from '../../shared/tripAdvice.ts';
 import { journeyPreferences } from './journey.ts';
 import { tripAdvice } from '../../shared/tripAdvice.ts';
 // Trips and stops. Every query is scoped by user_id on the server; optimistic concurrency via `version`.
@@ -50,7 +51,7 @@ export async function listTrips(ctx: AppContext, userId: string) {
   return r.rows.map(tripFromRow);
 }
 
-export async function createTrip(ctx: AppContext, userId: string, i: TripInput) {
+export async function createTrip(ctx: AppContext, userId: string, i: TripInput & { journey?: JourneyPreferences }) {
   const stops = i.stops ?? [];
   if (i.startDate && i.endDate && i.endDate < i.startDate) throw new HttpError(400, 'invalid_input', 'The return date is before the departure date. Choose a return date on or after you leave.');
   validateStops(stops, i.startDate, i.endDate);
@@ -60,6 +61,7 @@ export async function createTrip(ctx: AppContext, userId: string, i: TripInput) 
       `INSERT INTO trips(user_id, title, origin, adults, start_date, end_date, flex_days, budget_total, currency) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
       [userId, i.title || 'New trip', i.origin ?? null, i.adults ?? 1, i.startDate ?? null, i.endDate ?? null, i.flexDays ?? 0, i.budgetTotal ?? prof.rows[0]?.budget_total ?? null, i.currency ?? prof.rows[0]?.currency ?? 'EUR']);
     const trip = tripFromRow(r.rows[0]);
+    if (i.journey) await q.query('INSERT INTO kv_state (key,value) VALUES ($1,$2)', [`journey:${trip.id}`, i.journey]);
     for (const [idx, s] of stops.entries()) await q.query('INSERT INTO trip_stops(trip_id, position, place, arrive_date, depart_date) VALUES ($1,$2,$3,$4,$5)', [trip.id, idx, s.place, s.arriveDate, s.departDate]);
     return trip;
   });

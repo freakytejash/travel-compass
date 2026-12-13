@@ -1,3 +1,5 @@
+import { pragueGuide, pragueGuideSource, pragueMarketPlace } from './pragueGuide.ts';
+import { isPrague } from '../../shared/prague.ts';
 import { journeyPreferences } from './journey.ts';
 import { tripAdvice, type JourneyPreferences } from '../../shared/tripAdvice.ts';
 import { seasonalContext, seasonalDayNote, type SeasonalContext } from './seasonal.ts';
@@ -24,7 +26,7 @@ export async function requestPlan(ctx: AppContext, userId: string, tripId: strin
   const stops = await getStops(ctx.db, tripId);
   if (!trip.startDate || !trip.endDate || !stops.length) throw new HttpError(400, 'trip_incomplete', 'Add dates and at least one destination before generating a plan.');
   if (opts.date && (opts.date < trip.startDate || opts.date > trip.endDate)) throw new HttpError(400, 'invalid_input', 'That date is outside the trip.');
-  await ctx.db.query(`UPDATE trips SET plan_status='generating', plan_message=$3, updated_at=now() WHERE id=$1 AND user_id=$2`, [tripId, userId, opts.date ? `Regenerating ${opts.date}…` : 'Researching current venues, hikes and food…']);
+  await ctx.db.query(`UPDATE trips SET plan_status='generating', plan_message=$3, updated_at=now() WHERE id=$1 AND user_id=$2`, [tripId, userId, opts.date ? `Queued · regenerating ${opts.date}…` : 'Queued · waiting to research transport, venues and food…']);
   const jobId = await ctx.jobs.enqueue('plan.generate', { userId, tripId, date: opts.date ?? null, excludePlaceIds: opts.excludePlaceIds ?? [] }, { maxAttempts: 3 });
   return { jobId };
 }
@@ -51,8 +53,12 @@ async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile
   const near = { lat: stop.place.lat, lng: stop.place.lng, radiusM: 8000 };
   const city = stop.place.cityName ?? stop.place.name.replace(/\s*\([A-Z]{3}\)$/, '');
   const diet = profile.diet === 'none' ? '' : profile.diet;
+  const guide = pragueGuide(stop.place);
   const warnings: string[] = []; const optionalNotes:string[]=[];
+  const placesReady = ctx.providers.places.configured();
+  if (!placesReady) warnings.push('Live venue suggestions are unavailable. Review the sourced guide choices and confirm venue hours.');
   const q = async (query: string, includedType?: string, radiusM = 8000): Promise<PlaceResult[]> => {
+    if (!placesReady) return [];
     try { return (await ctx.providers.places.textSearch(query, { near: { ...near, radiusM }, includedType, max: 12, userId }))
       .filter((p) => (p.businessStatus ?? 'OPERATIONAL') === 'OPERATIONAL' && !exclude.has(p.placeId) && Number.isFinite(p.lat) && Number.isFinite(p.lng)); }
     catch (e) { if(/hik|trail/i.test(query))optionalNotes.push('Optional hiking research was unavailable; the city itinerary uses the researched activities instead. Confirm trails separately if you want to add a hike.'); else warnings.push(`Could not research ${query}. Retry to fill this category.`); await recordError(ctx, 'plan.category', e, { city, query }); return []; }
@@ -66,15 +72,23 @@ async function researchStop(ctx: AppContext, userId: string, stop: Stop, profile
     q(`${diet || 'local'} restaurant in ${city}`, 'restaurant'),
     profile.hikingExperience !== 'none' && !(stop.place.lat>23.5 && ['11','12','01','02'].includes(stop.arriveDate.slice(5,7)) && !profile.interests.includes('hiking')) ? q(`hiking trail near ${city}`, 'hiking_area', 40000) : Promise.resolve([] as PlaceResult[]),
   ]);
-  const uniq = (xs: PlaceResult[]) => { const seen = new Set<string>(); return xs.filter((x) => (seen.has(x.placeId) ? false : (seen.add(x.placeId), true))); };
+  const uniq = (xs: PlaceResult[]) => { const seen = new Set<string>(); return xs.filter((x) => {
+    if (exclude.has(x.placeId) || seen.has(x.placeId)) return false;
+    seen.add(x.placeId); return true;
+  }); };
+  const mergeGuide = (curated: PlaceResult[], live: PlaceResult[]) => {
+    const clean = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const known = new Set(curated.map(place => clean(place.name)));
+    return uniq([...curated, ...live.filter(place => !known.has(clean(place.name)))]);
+  };
   const r: StopResearch = {
-    stop, attractions: uniq([...interestHits, ...attractions]).slice(0, 18), indoor: uniq(indoor).slice(0, 6), hikes: uniq(hikes).slice(0, 5),
+    stop, attractions: mergeGuide(guide.sights, [...interestHits, ...attractions]).slice(0, 18), indoor: mergeGuide(guide.indoor, indoor).slice(0, 6), hikes: uniq(hikes).slice(0, 5),
     breakfast: uniq(breakfast).filter((p) => p.servesBreakfast !== false).slice(0, 6),
-    restaurants: uniq(restaurants).filter((p) => diet ? p.servesVegetarianFood !== false : true).slice(0, 10),
+    restaurants: mergeGuide(guide.dining, restaurants).filter((p) => diet ? p.servesVegetarianFood !== false : true).slice(0, 10),
     sources: new Map(), localDishes: [], retrievedAt: new Date().toISOString(), warnings, optionalNotes, seasonal,
   };
   // Web research is optional enrichment; failures reduce detail but never introduce invented facts.
-  if (ctx.providers.research.configured()) {
+  if (placesReady && ctx.providers.research.configured()) {
     const pages: string[] = [];
     try {
       const dishes = await ctx.providers.research.search(`${city} traditional ${diet || 'local'} dishes to try`, { count: 4, country: stop.place.countryCode, userId });
@@ -156,6 +170,8 @@ function venueFrom(p: PlaceResult, extra: Partial<Venue> = {}): Venue {
 }
 
 function placeSource(p: PlaceResult, retrievedAt: string): SourceRef {
+  const guideSource = pragueGuideSource(p);
+  if (guideSource) return guideSource;
   const osm = p.placeId.startsWith('osm:');
   if (p.placeId.startsWith('wikivoyage:')) return { url: p.attributions.find((a) => a.startsWith('https://en.wikivoyage.org/wiki/')) ?? p.mapsUrl, title: `${p.name} — Wikivoyage (CC BY-SA)`, provider: 'wikivoyage', retrievedAt };
   return { url: p.mapsUrl, title: `${p.name} on ${osm ? 'OpenStreetMap' : 'Google Maps'}${p.attributions.length && !osm ? ` (${p.attributions.join(', ')})` : osm ? ' (© OpenStreetMap contributors)' : ''}`, provider: osm ? 'openstreetmap' : 'google_places', retrievedAt };
@@ -185,6 +201,21 @@ function buildDay(date: string, stop: Stop, r: StopResearch, sel: AiPlan, dayPla
       sources: [placeSource(p, r.retrievedAt), ...src(fUrl)], retrievedAt: r.retrievedAt, daylightBufferMinutes: 60 });
   }
   const season=r.seasonal;
+  const pragueMarkets = (season.pragueMarkets ?? []).filter(market => market.first <= date && date <= market.last);
+  const lateArrival = !!constraints.availableFrom && constraints.availableFrom >= '18:00';
+  const earlyDeparture = !!constraints.availableUntil && constraints.availableUntil < '12:00';
+  if (pragueMarkets.length && !lateArrival && !earlyDeparture) {
+    const day = Math.round((Date.parse(date) - Date.parse(stop.arriveDate)) / 86_400_000);
+    const market = pragueMarkets[Math.max(0, day - 1) % pragueMarkets.length];
+    const place = pragueMarketPlace(market);
+    candidates.unshift({ key: place.placeId, kind: 'activity', priority: 100, title: market.name,
+      venue: venueFrom(place), durationMinutes: 75, outdoor: true, openWindows: market.hours ? [market.hours] : null,
+      bookingRequired: 'no', why: 'Official Christmas market dates overlap this itinerary day.',
+      uncertainty: 'Check the official programme for daily hours and ask stalls about vegetarian ingredients.',
+      sources: [{ url: season.sourceUrl!, title: 'Prague City Tourism · Christmas markets', provider: 'official_event', retrievedAt: season.retrievedAt }],
+      retrievedAt: season.retrievedAt });
+  }
+
   if(season.verified && season.cathedralMarket && season.marketStart && season.marketEnd && date>=season.marketStart && date<=season.marketEnd){
     const cathedral=r.attractions.find(p=>/cath[ée]drale|cathedral/i.test(p.name));
     if(cathedral){const close=date===season.marketEnd?18*60:21*60; candidates.unshift({key:`christmas:${cathedral.placeId}`,priority:100,kind:'activity',title:'Strasbourg Christmas market — around the Cathedral',venue:venueFrom(cathedral),durationMinutes:90,outdoor:true,openWindows:[{open:date===season.marketStart?14*60:11*60+30,close}],bookingRequired:'no',why:'Prioritised for your December visit, using the official event dates.',uncertainty:'Check official same-day notices. Market food is not automatically vegetarian; ask about stock, sauces and cross-contamination.',sources:[placeSource(cathedral,r.retrievedAt),{url:season.sourceUrl!,title:'Official Strasbourg Christmas dates and hours',provider:'official_event',retrievedAt:season.retrievedAt},{url:'https://www.strasbourg.eu/en/web/noel/markets',title:'Official market locations — Cathedral Square',provider:'official_event',retrievedAt:season.retrievedAt}],retrievedAt:season.retrievedAt});}
@@ -237,16 +268,17 @@ function travelConstraints(date: string, trip: Trip, stops: Stop[], flight: Flig
   const first = stops[0]; const last = stops[stops.length - 1];
   const advice=tripAdvice(trip,stops,journey,!!flight);const ground=advice.mode!=='flight';
   if(ground){
-    const mode=advice.mode==='auto'?'chosen transport':advice.mode;
+    const byRoad = advice.mode === 'car' || advice.mode === 'rental';
+    const mode = advice.mode === 'auto' ? 'chosen transport' : advice.mode === 'rental' ? 'rental car' : advice.mode;
     if(date===trip.startDate){
       const dep=fromLocal(`${date}T${journey.departTime}`,trip.origin?.timeZone??profile.timeZone);
-      const arrival=toLocal(new Date(dep.getTime()+(advice.mode==='car'?(advice.estimatedDriveMinutes??300):360)*60000),first.place.timeZone??profile.timeZone);
+      const arrival=toLocal(new Date(dep.getTime()+(byRoad ? (advice.estimatedDriveMinutes ?? 300) : 360)*60000),first.place.timeZone??profile.timeZone);
       c.availableFrom=arrival.slice(0,10)===date?arrival.slice(11,16):'23:59';
       c.arrivalNote=`Travel by ${mode}: leave ${trip.origin?.cityName??trip.origin?.name??'home'} at ${journey.departTime}; estimated arrival ${arrival.slice(11,16)}. Planning assumption; confirm route, pickup time and actual schedule.`;
       c.checkIn={time:'15:00',venue:null,title:`Check in at your ${first.place.name} accommodation`};
     }
     if(date===trip.endDate){c.availableUntil=journey.returnTime;c.departureNote=`Leave ${last.place.name} by ${journey.returnTime} for your ${mode} journey home (planning assumption; confirm rental return or departure schedule).`;c.checkOut={time:'11:00',venue:null,title:'Check out (confirm property deadline)'};}
-    notes.push(advice.mode==='car'?'Car timing uses a distance-based estimate including a break allowance; it is not live traffic. Allow additional time for rental collection, winter conditions and parking.':'Ground transport timing is provisional until dated tickets and transfers are confirmed.');
+    notes.push(byRoad ? 'Road timing is an estimate with breaks. Rental-car timing includes a pickup allowance. Confirm winter conditions, return hours and parking.':'Ground transport timing is provisional until dated tickets and transfers are confirmed.');
   }
   if (date === trip.startDate && !ground) {
     const seg = flight?.slices[0]?.segments.at(-1);
@@ -329,7 +361,8 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
   const trip = await getOwnedTrip(ctx, p.userId, p.tripId);
   const stops = await getStops(ctx.db, p.tripId);
   const profile = await getProfile(ctx, p.userId);
-  if (!ctx.providers.places.configured()) {
+  const progress = (message: string) => ctx.db.query("UPDATE trips SET plan_message=$2 WHERE id=$1 AND plan_status='generating'", [p.tripId, message]);
+  if (!ctx.providers.places.configured() && !stops.some(stop => isPrague(stop.place))) {
     await ctx.db.query(`UPDATE trips SET plan_status=CASE WHEN EXISTS (SELECT 1 FROM itinerary_days WHERE trip_id=$1) THEN 'incomplete' ELSE 'failed' END, plan_message=$2 WHERE id=$1`,
       [p.tripId, 'Live venue research is not available yet, so a plan could not be generated. Your saved trip is unchanged.']);
     return;
@@ -352,6 +385,7 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
     const stop = stops.find((s) => s.id === stopId)!;
     let research: StopResearch; let weather: Record<string, DayWeather> = {};
     try {
+      await progress(`Researching ${stop.place.cityName ?? stop.place.name} venues, seasonal events and weather…`);
       research = await researchStop(ctx, p.userId, stop, profile, exclude);
       if (ctx.providers.weather.configured() && stop.place.timeZone) {
         weather = await ctx.providers.weather.forDates(stop.place.lat, stop.place.lng, stopDates, stop.place.timeZone).catch(async (e) => { await recordError(ctx, 'weather', e); return {}; });
@@ -362,6 +396,7 @@ export async function runPlanJob(ctx: AppContext, p: { userId: string; tripId: s
       continue; // keep existing days for this stop untouched
     }
     if (!research.attractions.length && !research.restaurants.length) { failures.push(`${stop.place.name}: no venues returned`); continue; }
+    await progress(`Building daily itinerary for ${stop.place.cityName ?? stop.place.name}…`);
     let sel: AiPlan | null = null;
     try { sel = await aiSelect(ctx, p.userId, research, stopDates, profile, weather); }
     catch (e) { await recordError(ctx, 'plan.ai', e, { tripId: p.tripId }); }

@@ -1,3 +1,4 @@
+import { BRUSSELS_PICKUPS, isBrussels, isBrusselsPrague, isPrague, mapDirections, PRAGUE_ROAD } from '../../shared/prague.ts';
 // Trip workspace: stops & dates (autosave), destination ideas, flights, stays, flexible dates, itinerary, bookings, reminders.
 import { ApiError, get, patch, post, put, waitForSearch } from '../api.ts';
 import { extLink, fmtDate, fmtDateTime, fmtMoney, h, hrs, replace, toast } from '../dom.ts';
@@ -101,16 +102,43 @@ function stopsEditor(c: TabCtx) {
 
 function smartTripPanel(c:TabCtx){
   const advice=c.detail.travelAdvice,j=c.detail.journey??DEFAULT_JOURNEY,t=c.detail.trip;
-  const mode=h('select',{},...(['auto','car','train','bus','flight'] as const).map(m=>h('option',{value:m,selected:m===j.mode},m==='auto'?'Smart suggestion':m==='car'?'Car / rental car':m==='train'?'Train':m==='bus'?'Bus / coach':'Flight')));
+  const mode=h('select',{},...(['auto','car','rental','train','bus','flight'] as const).map(m=>h('option',{value:m,selected:m===j.mode},m==='auto'?'Smart suggestion':m==='car'?'Drive your car':m==='rental'?'Rental car':m==='train'?'Train':m==='bus'?'Bus / coach':'Flight')));
   const depart=h('input',{type:'time',value:j.departTime}),back=h('input',{type:'time',value:j.returnTime});
   const seasonal=h('div',null,loading('Checking seasonal context and official dates…'));
   void get(`/api/trips/${c.id}/seasonal`).then((items:any[])=>{if(c.alive())replace(seasonal,...items.map(s=>h('div',{class:'notice info'},h('strong',null,`${s.theme} · ${s.verified?'official dates checked':'dates need confirmation'}`),...s.notes.map((n:string)=>h('p',{class:'small'},n)),extLink(s.sourceUrl,'Official dates and access advice'),extLink(s.researchUrl,'Research seasonal events for these dates'))));}).catch(e=>{if(c.alive())replace(seasonal,h('p',{class:'hint'},'Seasonal research is unavailable. Verify official event dates before booking.'));});
+  const routeGuide = rentalRouteGuide(t.origin, c.detail.stops.map((stop: any) => stop.place), t.startDate);
   const rentalOut=h('div');const rentalButton=h('button',{class:'secondary',on:{click:async()=>{rentalButton.disabled=true;replace(rentalOut,loading('Finding rental pickup branches near your origin…'));try{const r=await post(`/api/trips/${c.id}/rental-pickups`);if(c.alive())replace(rentalOut,h('p',{class:'hint'},r.note),h('p',{class:'small'},`Checked ${fmtDateTime(r.retrievedAt)}`),...r.locations.map((p:any)=>h('article',{class:'notice info'},h('strong',null,p.name),h('p',null,p.address),h('p',{class:'small'},`${p.distanceKm} km from origin${p.rating!==null?` · map rating ${p.rating}/5`:''}`),h('p',{class:'small'},`Published regular hours: ${p.hours}. Holiday hours need confirmation.`),extLink(p.website,'Check dated rental quote'),extLink(p.mapsUrl,'Pickup location / directions'))),r.locations.length?null:h('p',null,'No verified pickup locations returned. Use the map search below.'));}catch(e){if(c.alive())replace(rentalOut,errorBox(e));}finally{rentalButton.disabled=false;}}}},'Find live rental pickup locations');
   return h('section',{class:'panel'},h('h2',null,'Smart trip briefing'),h('div',{class:'notice info'},h('strong',null,advice?.title??'Choose how to travel'),h('p',null,advice?.reason),h('p',{class:'hint'},advice?.note),h('a',{href:`/trips/${c.id}?tab=transport`},'Compare live group prices and journey times')),
     h('div',{class:'grid3'},field('How will you travel?',mode),field('Leave origin (origin local time)',depart),field('Leave last destination (local time)',back)),
     h('button',{class:'primary',on:{click:async()=>{try{await put(`/api/trips/${c.id}/journey`,{mode:mode.value,departTime:depart.value,returnTime:back.value});toast('Transport saved. Regenerate the itinerary to update travel times.');await c.refresh();}catch(e){toast((e as Error).message,'error');}}}},'Save travel preference'),
-    h('details',{open:advice?.mode==='car'},h('summary',null,'Car rental: where to collect and what to compare'),h('p',{class:'hint'},`Collect near ${t.origin?.cityName??t.origin?.name??'your origin'}, then compare city branches with airport branches. The live search uses one request from your existing allowance; no rental price is claimed without a dated quote.`),rentalButton,rentalOut,extLink(`https://www.google.com/maps/search/?${new URLSearchParams({api:'1',query:`car rental ${t.origin?.cityName??t.origin?.name??''}`})}`,'Search pickup branches on Maps'),extLink(`https://www.kayak.com/cars/${encodeURIComponent(t.origin?.cityName??t.origin?.name??'')}/${t.startDate}/${t.endDate}?sort=price_a`,'Compare rentals for these dates'),h('p',{class:'small'},'Include all rental days, fuel, tolls, parking, insurance, mileage and cross-border fees. Check licence eligibility, driver age, deposit/card requirements and Christmas pickup/return opening hours.')),
+    h('details',{open:advice?.mode==='car'||advice?.mode==='rental'},h('summary',null,'Car rental: where to collect and what to compare'),h('p',{class:'hint'},`Collect near ${t.origin?.cityName??t.origin?.name??'your origin'}, then compare city branches with airport branches. The live search uses one request from your existing allowance; no rental price is claimed without a dated quote.`),routeGuide,rentalButton,rentalOut,extLink(`https://www.google.com/maps/search/?${new URLSearchParams({api:'1',query:`car rental ${t.origin?.cityName??t.origin?.name??''}`})}`,'Search pickup branches on Maps'),extLink(`https://www.kayak.com/cars/${encodeURIComponent(t.origin?.cityName??t.origin?.name??'')}/${t.startDate}/${t.endDate}?sort=price_a`,'Compare rentals for these dates'),h('p',{class:'small'},'Include all rental days, fuel, tolls, parking, insurance, mileage and cross-border fees. Check licence eligibility, driver age, deposit/card requirements and Christmas pickup/return opening hours.')),
     seasonal);
+}
+
+function rentalRouteGuide(origin: Place | null, stops: Place[], startDate?: string) {
+  const first = stops[0];
+  const last = stops.at(-1);
+  if (!isBrussels(origin) || !first || !last) return null;
+  const links = h('div', { class: 'actions', 'aria-live': 'polite' });
+  const pickup = h('select', {}, ...BRUSSELS_PICKUPS.map(point => h('option', { value: point.id }, point.label)));
+  const refresh = () => {
+    const point = BRUSSELS_PICKUPS.find(branch => branch.id === pickup.value) ?? BRUSSELS_PICKUPS[0];
+    const city = (place: Place) => place.cityName ?? place.name;
+    replace(links, extLink(point.source, 'Check rental branches'),
+      extLink(mapDirections(point.maps, city(first), 'driving'), 'Outbound Google Maps directions'),
+      extLink(mapDirections(city(last), point.maps, 'driving'), 'Return Google Maps directions'));
+  };
+  pickup.addEventListener('change', refresh);
+  refresh();
+  const prague = stops.some(isPrague);
+  const crossBorder = stops.some(place => place.countryCode && place.countryCode !== 'BE');
+  const winter = !!startDate && ['11', '12', '01', '02', '03'].includes(startDate.slice(5, 7));
+  const drive = isBrusselsPrague(origin, first);
+  return h('div', { class: 'notice info' }, h('strong', null, 'Collect and return in Brussels'), field('Rental pickup area', pickup), links,
+    drive ? h('p', null, `About ${PRAGUE_ROAD.distanceKm} km each way on a typical route via Germany. Allow ${hrs(PRAGUE_ROAD.rentalRange[0])}–${hrs(PRAGUE_ROAD.rentalRange[1])} outbound including stops and collection.`) : null,
+    crossBorder ? h('p', null, `Ask the rental desk for written permission for every country on the route${drive ? ', including Germany and Czechia' : ''}. Confirm fees, coverage, deposit, mileage and accepted driving documents.`) : null,
+    winter ? h('p', null, 'Confirm winter tyres and applicable equipment with the rental desk. ', extLink('https://www.evz.de/en/topics/transport/car/winter-tires/', 'Winter tyre rules by country')) : null,
+    prague ? h('p', null, 'Check the rental plate for a valid Czech motorway vignette. ', startDate?.startsWith('2026-') ? 'Published 2026 standard 10-day tariff · CZK 300. ' : '', extLink('https://edalnice.gov.cz/en/price-list', 'Official tariff'), ' · ', extLink('https://parking.praha.eu/en/parking-options-in-prague/pr-park-ride/zlicin-1/', 'Zličín park-and-ride and Metro B')) : null);
 }
 
 function planTab(c: TabCtx) {
@@ -132,7 +160,7 @@ function planTab(c: TabCtx) {
       h('button', { class: 'ghost small', on: { click: () => downloadMap(c.detail.days) } }, '🗺 My Maps CSV'),
       h('button', { class: 'ghost small', on: { click: () => window.print() } }, 'Print itinerary')) : null,
     h('p',{class:'hint'},'Travel times follow your saved transport preference. Estimates remain provisional until routes, tickets or rental collection are confirmed.'),
-    t.planStatus === 'generating' ? h('div', { class: 'notice info' }, loading('Researching venues, menus, hikes and weather…')) : null,
+    t.planStatus === 'generating' ? h('div', { class: 'notice info', role: 'status' }, h('progress', { 'aria-label': 'Generating itinerary' }), h('p', { 'data-plan-progress': true }, t.planMessage || 'Generating your itinerary…')) : null,
     days.length ? h('div', { class: 'days' }, ...days) : h('p', { class: 'empty' }, t.planStatus === 'failed' ? 'Venue research did not finish. Your route is saved. Use Retry venue research above.' : 'No itinerary yet.')), stopsEditor(c));
   if (t.planStatus === 'generating') void pollPlan(c);
 }
@@ -144,6 +172,8 @@ async function pollPlan(c: TabCtx) {
     if (!c.alive()) return;
     const d = await get(`/api/trips/${c.id}`);
     if (d.trip.planStatus !== 'generating') { await c.refresh(); return; }
+    const progress=c.root.querySelector('[data-plan-progress]');
+    if(progress && progress.textContent !== d.trip.planMessage) progress.textContent=d.trip.planMessage;
   }
   if (c.alive()) { toast('Research is still running. You can leave this page and check the saved trip later.'); await c.refresh(); }
   } catch(e) { if (c.alive()) { toast((e as Error).message, 'error'); await c.refresh().catch(() => {}); } }

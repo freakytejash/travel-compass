@@ -1,3 +1,4 @@
+import { JOURNEY_MODES } from '../shared/tripAdvice.ts';
 import { searchRentalPickups } from './services/rentalPickups.ts';
 import { saveJourney } from './services/journey.ts';
 import { seasonalContext } from './services/seasonal.ts';
@@ -29,7 +30,8 @@ const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const ITEM_KINDS = ['wake', 'breakfast', 'transfer', 'activity', 'hike', 'lunch', 'break', 'dinner', 'checkin', 'checkout', 'flight', 'travel'] as const;
 
 const stopSchema = v.object({ place: placeSchema, arriveDate: v.date(), departDate: v.date() });
-const tripSchema = v.object({
+const journeySchema = v.object({ mode: v.enum(JOURNEY_MODES), departTime: v.time(), returnTime: v.time() });
+const tripFields = {
   title: v.optional(v.string({ min: 1, max: 120 })),
   origin: v.optional(v.nullable(placeSchema)),
   adults: v.optional(v.number({ int: true, min: 1, max: 9 })),
@@ -40,7 +42,9 @@ const tripSchema = v.object({
   currency: v.optional(v.string({ pattern: /^[A-Z]{3}$/ })),
   status: v.optional(v.enum(['draft', 'planned', 'booked', 'completed', 'cancelled'] as const)),
   stops: v.optional(v.array(stopSchema, { max: 12 })),
-});
+};
+const tripSchema = v.object(tripFields);
+const newTripSchema = v.object({ ...tripFields, journey: v.optional(journeySchema) });
 const profileSchema = v.object({
   displayName: v.optional(v.string({ max: 80 })),
   homePlace: v.optional(v.nullable(placeSchema)),
@@ -152,9 +156,9 @@ export function createApp(ctx: AppContext) {
 
   // ---------- trips ----------
   r.get('/api/trips', async (c) => trips.listTrips(ctx, c.user!.id), { auth: 'user' });
-  r.post('/api/trips', async (c) => trips.createTrip(ctx, c.user!.id, tripSchema.parse(c.body)), { auth: 'user' });
+  r.post('/api/trips', async (c) => trips.createTrip(ctx, c.user!.id, newTripSchema.parse(c.body)), { auth: 'user' });
   r.post('/api/trips/:id/rental-pickups', c=>searchRentalPickups(ctx,c.user!.id,c.params.id),{auth:'user',rate:'expensive'});
-  r.put('/api/trips/:id/journey', async c => {const result=await saveJourney(ctx,c.user!.id,c.params.id,v.object({mode:v.enum(['auto','car','train','bus','flight']),departTime:v.time(),returnTime:v.time()}).parse(c.body));await notifications.scheduleTripNotifications(ctx,c.user!.id,c.params.id);return result;}, {auth:'user'});
+  r.put('/api/trips/:id/journey', async c => {const result=await saveJourney(ctx,c.user!.id,c.params.id,journeySchema.parse(c.body));await notifications.scheduleTripNotifications(ctx,c.user!.id,c.params.id);return result;}, {auth:'user'});
   r.get('/api/trips/:id/seasonal', async c => {const detail=await trips.getTripDetail(ctx,c.user!.id,c.params.id);return Promise.all(detail.stops.map(s=>seasonalContext(s.place,s.arriveDate,s.departDate)));}, {auth:'user'});
   r.post('/api/trips/:id/finalize', async (c) => {
     const detail = await trips.getTripDetail(ctx, c.user!.id, c.params.id);

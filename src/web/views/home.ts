@@ -35,7 +35,7 @@ export async function homeView(root: HTMLElement) {
     if (!p) return;
     const aps = p.kind === 'airport' ? [{ iata: p.iata, name: p.name }] : p.airports ?? [];
     replace(airportsBox, aps.length
-      ? h('p', { class: 'small' }, 'Airports we compare for you: ', ...aps.map((a: any) => h('span', { class: 'chip mono' }, a.iata)), h('span', { class: 'muted' }, ' — plus other sizeable airports within 150 km when we search. The cheapest overall (fare + getting there) wins.'))
+      ? h('p', { class: 'small' }, 'Nearby airports: ', ...aps.map((a: any) => h('span', { class: 'chip mono' }, a.iata)), h('span', { class: 'muted' }, ' · Searches can include other airports within 150 km.'))
       : h('p', { class: 'small muted' }, 'No airport found near this place — try the nearest big city.'));
     if (!p.countryCode) return;
     replace(windowsBox, loading('Finding your next long weekends…'));
@@ -50,25 +50,36 @@ export async function homeView(root: HTMLElement) {
   };
 
   const picker = placePicker({ label: 'Where do you start from?', value: home, allowLocate: true, placeholder: 'Your city', onChange: (p) => { home = p; saveHome(p); void showFor(p); } });
-  const hero = h('section', { class: 'hero panel' },
-    h('p', { class: 'eyebrow' }, 'YOUR NEXT CHAPTER STARTS HERE'),
-    h('h1', null, signedIn ? `Hi ${session.user!.displayName.split(' ')[0]} — where next?` : 'Go somewhere wonderful. Spend a little less.'),
-    h('p', { class: 'lede' }, 'Pick your city. We find the long weekends and holiday weeks that save leave days, compare every airport near you, and suggest the cheapest good trips. Choose one and we line up the flights, stays, car rental and tickets to book.'),
-    picker, airportsBox,
-    h('div', { class: 'actions' },
-      h('a', { class: 'button primary', href: '/ideas' }, 'Suggest trips for me'),
-      h('a', { class: 'button secondary', href: signedIn ? '/trips/new' : '/register' }, signedIn ? 'I know where I want to go' : 'Create a free account')));
+  const hero = h('section', { class: 'hero travel-hero' },
+    h('div', { class: 'hero-copy' },
+      h('p', { class: 'eyebrow' }, 'Travel Compass'),
+      h('h1', null, signedIn ? `Where next, ${session.user!.displayName.split(' ')[0]}?` : 'A little further. ', signedIn ? null : h('em', null, 'A little more you.')),
+      h('p', { class: 'lede' }, 'Find your way across Europe. Compare the journey, discover what’s in season and make room for the places you’ll love.'),
+      h('div', { class: 'actions' },
+        h('a', { class: 'button primary', href: '/trips/new' }, 'Plan your trip'),
+        h('a', { class: 'button secondary', href: '/ideas' }, 'Find inspiration'))),
+    h('div', { class: 'hero-scene' }, h('img', { src: '/images/prague-sunset.jpg', alt: 'Charles Bridge and Prague’s riverside skyline at sunset', width: 1800, height: 869, fetchpriority: 'high' }),
+      h('span', { class: 'scene-caption' }, 'Charles Bridge · Prague')));
 
-  const how = h('section', { class: 'panel how' }, h('h2', null, 'How it works'),
-    h('ol', { class: 'steps' },
-      h('li', null, h('strong', null, 'Dates: '), 'your country\'s public holidays and long weekends, ranked by leave days needed.'),
-      h('li', null, h('strong', null, 'Airports: '), 'all sizeable airports near you in one search; travel to the airport is added to the price.'),
-      h('li', null, h('strong', null, 'Ideas: '), 'cheapest destinations for those dates (Google flight + hotel prices), with the weather.'),
-      h('li', null, h('strong', null, 'Book: '), 'best and cheapest flights and stays, plus hostels, Airbnb, car rental and tickets — you pay on the seller\'s site.')),
-    signedIn ? null : h('p', { class: 'small muted' }, 'Browsing is free and needs no account. Live prices need a free account because each search uses part of a small monthly allowance.'));
+  const originPanel = h('section', { class: 'origin-panel panel' },
+    h('div', { class: 'origin-heading' }, h('h2', null, 'Every good trip starts somewhere.'), h('p', { class: 'muted small' }, 'Choose your home city for nearby airports and the best dates to get away.')),
+    h('div', { class: 'origin-fields' }, picker, airportsBox));
+
+  const featured = h('section', { class: 'featured-trip' },
+    h('div', { class: 'featured-photo' }, h('img', { src: '/images/prague-sunset.jpg', alt: 'Prague’s historic bridges over the Vltava River', loading: 'lazy', width: 1800, height: 869 })),
+    h('div', { class: 'featured-copy' }, h('p', { class: 'eyebrow' }, 'A European road trip'), h('h2', null, 'Brussels to Prague, your way.'),
+      h('p', null, 'Collect a car in Brussels. Follow the road to cobbled lanes, riverside walks and vegetarian dining in Prague.'),
+      h('div', { class: 'trip-highlights' }, h('span', null, 'Rental pickup & return'), h('span', null, 'Seasonal visits'), h('span', null, 'Editable itinerary')),
+      h('a', { class: 'button primary', href: '/trips/new?example=prague-rental' }, 'Plan this road trip')));
+
+  const how = h('section', { class: 'how-section' }, h('div', { class: 'section-intro' }, h('h2', null, 'From “where next?” to ready to go.'), h('a', { href: '/help' }, 'How to use Travel Compass')),
+    h('div', { class: 'how-grid' },
+      h('article', null, h('h3', null, 'Choose your way'), h('p', null, 'Compare driving, rental cars, trains, coaches and flights for your dates.')),
+      h('article', null, h('h3', null, 'Make it yours'), h('p', null, 'Find seasonal sights and vegetarian places, then shape each day around your pace.')),
+      h('article', null, h('h3', null, 'Travel with a plan'), h('p', null, 'Keep your route, itinerary and saved details together. Check live prices with providers.'))));
 
   const trips = h('div');
-  replace(root, h('div', { class: 'page' }, hero, windowsBox, signedIn ? trips : how, signedIn ? how : null));
+  replace(root, h('div', { class: 'page dashboard' }, hero, originPanel, featured, windowsBox, signedIn ? trips : null, how, h('footer', { class: 'site-footer' }, h('span', null, 'Travel Compass · A trip that feels like you.'), h('a', { href: 'https://unsplash.com/photos/charles-bridge-in-prague-at-sunset-JpEVlNJ1ZHY', target: '_blank', rel: 'noopener noreferrer' }, 'Photography by Reza Madani / Unsplash'))));
   void showFor(home);
   if (signedIn) {
     replace(trips, loading());

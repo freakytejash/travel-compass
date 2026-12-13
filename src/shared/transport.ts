@@ -1,11 +1,11 @@
-export type TravelMode = 'flight' | 'train' | 'bus' | 'mixed' | 'car';
+export type TravelMode = 'flight' | 'train' | 'bus' | 'mixed' | 'car' | 'rental';
 export interface TransportOption {
   id: string; mode: TravelMode; title: string; minutes: number; distanceKm: number | null;
   groupPrice: number | null; currency: string; priceBasis: string; details: string[];
   link: string; retrievedAt: string; estimated: boolean;
 }
 export interface CarCosts { fuelPer100Km: number; fuelPrice: number; tolls: number; parking: number; rentalTotal: number; }
-export const MODE_LABEL: Record<TravelMode, string> = { flight: 'Flight', train: 'Train', bus: 'Bus / coach', mixed: 'Public transport (mixed or unspecified)', car: 'Car / rental car' };
+export const MODE_LABEL: Record<TravelMode, string> = { flight: 'Flight', train: 'Train', bus: 'Bus / coach', mixed: 'Public transport (mixed or unspecified)', car: 'Drive your car', rental: 'Rental car' };
 
 /** Compare the same journey, party and currency. Missing prices never become zero. */
 export function rankTransport(options: TransportOption[], currency: string, priority: 'balanced' | 'cheapest' | 'fastest', valuePerHour = 10) {

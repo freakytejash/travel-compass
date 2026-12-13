@@ -1,3 +1,5 @@
+import { BRUSSELS, PRAGUE, mapDirections, pragueSampleDates } from '../../src/shared/prague.ts';
+import { pragueGuide, pragueGuideSource, pragueMarketContext } from '../../src/server/services/pragueGuide.ts';
 import { weatherUnsuitable } from '../../src/server/domain/itinerary.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +9,7 @@ import {rentalPickups} from '../../src/server/services/rentalPickups.ts';
 import {PLACES} from '../helpers/mocks.ts';
 const sx={...PLACES.BCN,name:'Strasbourg',cityName:'Strasbourg',lat:48.58,lng:7.75,countryCode:'FR'};
 test('regional group advice considers car without pretending to have the cheapest quote',()=>{
- const a=tripAdvice({origin:PLACES.BRU,adults:3},[{place:sx}]);assert.equal(a.mode,'car');assert.ok(a.provisional);assert.match(a.reason,/not yet proven cheapest/);assert.ok(a.estimatedDriveMinutes!>180);
+ const a=tripAdvice({origin:PLACES.BRU,adults:3},[{place:sx}]);assert.equal(a.mode,'car');assert.ok(a.provisional);assert.match(a.reason,/Compare the full fuel, toll and parking total against rail/);assert.ok(a.estimatedDriveMinutes!>180);
  assert.equal(tripAdvice({origin:PLACES.BRU,adults:1},[{place:sx}]).mode,'train');
  assert.equal(tripAdvice({origin:PLACES.BRU,adults:3},[{place:sx}],{...DEFAULT_JOURNEY,mode:'flight'}).mode,'flight');
  assert.equal(tripAdvice({origin:PLACES.BRU,adults:3},[{place:sx}],DEFAULT_JOURNEY,true).mode,'flight');
@@ -31,4 +33,29 @@ test('historical climate does not cancel an outdoor event as if it were a live f
  const weather={kind:'climate',precipitationProbability:80,windMaxKmh:20,tempMaxC:5} as any;
  assert.equal(weatherUnsuitable(candidate,weather),null);
  assert.match(weatherUnsuitable(candidate,{...weather,kind:'forecast'})!,/Forecast/);
+});
+
+test('Prague rental advice includes collection time and a valid driving link', () => {
+  const route = { origin: BRUSSELS, adults: 2 };
+  const stops = [{ place: PRAGUE }];
+  const drive = tripAdvice(route, stops, { ...DEFAULT_JOURNEY, mode: 'car' });
+  const rental = tripAdvice(route, stops, { ...DEFAULT_JOURNEY, mode: 'rental' });
+  assert.equal(drive.estimatedDriveMinutes, 600);
+  assert.equal(rental.estimatedDriveMinutes, 645);
+  assert.equal(rental.mode, 'rental');
+  const map = new URL(mapDirections('Brussels-Midi', 'Prague', 'driving'));
+  assert.equal(map.searchParams.get('origin'), 'Brussels-Midi');
+  assert.equal(map.searchParams.get('travelmode'), 'driving');
+  assert.deepEqual(pragueSampleDates(new Date('2026-12-10T18:00:00Z')), { start: '2026-12-17', end: '2026-12-20' });
+});
+
+test('Prague market date boundaries and vegetarian venue sources', () => {
+  const lateDecember = pragueMarketContext(PRAGUE, '2026-12-25', '2027-01-03');
+  assert.deepEqual(lateDecember?.events.map(event => event.id), ['old-town', 'wenceslas']);
+  assert.equal(pragueMarketContext(PRAGUE, '2027-01-07', '2027-01-09'), null);
+  assert.equal(pragueMarketContext(PRAGUE, '2027-07-14', '2027-07-17'), null);
+  assert.equal(pragueMarketContext(BRUSSELS, '2026-12-17', '2026-12-20'), null);
+  const restaurants = pragueGuide(PRAGUE).dining;
+  assert(restaurants.some(restaurant => restaurant.name === 'Maitrea' && restaurant.servesVegetarianFood));
+  assert(restaurants.every(restaurant => pragueGuideSource(restaurant)?.provider === 'official_venue'));
 });

@@ -1,3 +1,4 @@
+import { isBrusselsPrague, PRAGUE_ROAD } from '../../shared/prague.ts';
 import { get, post } from '../api.ts';
 import { extLink, fmtDate, fmtMoney, h, hrs, replace } from '../dom.ts';
 import { badge, errorBox, field, loading } from '../components.ts';
@@ -10,6 +11,7 @@ export async function transportTab(c:{id:string;root:HTMLElement;alive:()=>boole
     let result:any=null,busy=false;
     const quotes=new Map<string,number>();
     const out=h('div',{'aria-live':'polite'});
+    const preview=h('div');
     const leg=h('select',{'aria-label':'Journey leg'},...data.legs.map((l:any,n:number)=>h('option',{value:n},`${l.label}: ${l.from.name} → ${l.to.name} · ${fmtDate(l.date)}`)));
     const time=h('input',{type:'time',value:'09:00'});
     const priority=h('select',{},h('option',{value:'balanced'},'Balance known cost and time'),h('option',{value:'cheapest'},'Compare known prices'),h('option',{value:'fastest'},'Fastest journey'));
@@ -37,18 +39,31 @@ export async function transportTab(c:{id:string;root:HTMLElement;alive:()=>boole
     };
     const render=()=>{
       const {valid,numbers}=carState();if(!result)return;
-      const options:TransportOption[]=result.options.map((o:TransportOption)=>{
-        if(o.mode==='car')return {...o,groupPrice:valid&&o.distanceKm!==null?drivingCost(o.distanceKm,{fuelPer100Km:numbers[0],fuelPrice:numbers[1],tolls:numbers[2],parking:numbers[3],rentalTotal:numbers[4]}):null,
-          priceBasis:valid?'Estimated group fuel + entered tolls/ferries, parking and rental charge. Insurance, deposits and vehicle wear excluded.':'Set up and confirm the car-cost estimate above. Driving directions do not include a rental quote.'};
-        return quotes.has(o.id)?{...o,groupPrice:quotes.get(o.id)!,currency:data.trip.currency,estimated:true,priceBasis:'Group total entered by you for this journey. Not verified by Travel Compass; reconfirm dates, traveller count and final operator price.'}:o;
+      const chosen=data.legs[Number(leg.value)];
+      const roadModes = new Set(['car', 'rental']);
+      const options:TransportOption[]=result.options.flatMap((o:TransportOption)=>{
+        if(o.mode==='car') {
+          const estimate = (rentalTotal: number) => valid && o.distanceKm !== null
+            ? drivingCost(o.distanceKm, { fuelPer100Km: numbers[0], fuelPrice: numbers[1], tolls: numbers[2], parking: numbers[3], rentalTotal }) : null;
+          const own = { ...o, title: 'Drive your car', groupPrice: estimate(0),
+            priceBasis: 'Planning estimate using confirmed fuel, toll and parking assumptions. Vehicle wear is excluded.' };
+          const buffer = chosen.label === 'Return' ? PRAGUE_ROAD.returnsMinutes : chosen.label === 'Outbound' ? PRAGUE_ROAD.pickupMinutes : 0;
+          const rental = { ...o, id: `${o.id}:rental`, mode: 'rental' as const, title: 'Rental car', minutes: o.minutes + buffer,
+            groupPrice: ownership.value === 'rental' ? estimate(numbers[4]) : null,
+            priceBasis: 'Planning estimate with an entered hire charge. Confirm the full rental quote, cross-border fees, insurance, mileage and deposit.',
+            details: [...o.details, ...(buffer ? [`Includes a ${buffer}-minute ${chosen.label === 'Return' ? 'rental drop-off' : 'pickup'} allowance.`] : [])] };
+          return [own, rental];
+        }
+        return [quotes.has(o.id)?{...o,groupPrice:quotes.get(o.id)!,currency:data.trip.currency,estimated:true,priceBasis:'Group total entered by you for this journey. Reconfirm exact dates, traveller count and final operator price.'}:o];
       });
       const ranking=rankTransport(options,data.trip.currency,priority.value as any,Math.max(0,Number(timeValue.value)||0));
-      const chosen=data.legs[Number(leg.value)];
-      const rentalUrl=`https://www.kayak.com/cars/${encodeURIComponent(chosen.from.cityName??chosen.from.name)}/${chosen.date}/${data.trip.endDate}?sort=price_a`;
+      const origin=data.trip.origin;
+      const rentalUrl=`https://www.kayak.com/cars/${encodeURIComponent(origin?.cityName??origin?.name??chosen.from.name)}/${data.trip.startDate}/${data.trip.endDate}?sort=price_a`;
       const card=(o:TransportOption)=>{
         const missing=o.groupPrice===null||o.currency!==data.trip.currency;
         let quoteControl:HTMLElement|null=null;
-        if(o.mode!=='car'){
+        const road = roadModes.has(o.mode);
+        if(!road){
           const input=h('input',{type:'number',min:0,step:'0.01',value:quotes.has(o.id)?quotes.get(o.id):'',placeholder:'Enter a checked group quote'});
           quoteControl=h('details',{},h('summary',null,'Add or update a quote from the operator'),field(`Total for ${data.trip.adults} travellers, one way (${data.trip.currency})`,input),
             h('p',{class:'hint'},'Check tickets below, select the exact date/time and all travellers, then enter the final group total. This quote stays on this page until you change the journey or reload.'),
@@ -56,18 +71,19 @@ export async function transportTab(c:{id:string;root:HTMLElement;alive:()=>boole
             quotes.has(o.id)?h('button',{class:'ghost small',on:{click:()=>{quotes.delete(o.id);render();}}},'Remove my quote'):null);
         }
         return h('article',{class:`offer ${o.id===ranking.recommendedId?'recommended':''}`},
-          h('div',{class:'row'},badge(MODE_LABEL[o.mode],'info'),o.id===ranking.recommendedId&&priority.value!=='fastest'?badge('Suggested among returned options','ok'):null,
+          h('div',{class:'row'},badge(MODE_LABEL[o.mode],'info'),o.groupPrice!==null?badge(road?'Cost estimate':quotes.has(o.id)?'Entered by you':o.estimated?'Indicative provider fare':'Provider quote','info'):null,o.id===ranking.recommendedId&&priority.value!=='fastest'?badge('Suggested among returned options','ok'):null,
             o.id===ranking.cheapestId?badge(ranking.incomplete?'Lowest known quote':'Lowest priced estimate','info'):null,o.id===ranking.fastestId?badge('Shortest returned duration','info'):null),
-          h('h3',null,o.title),h('p',{class:'price'},o.groupPrice===null?(o.mode==='car'?'Estimate not set up':'Fare not supplied'):fmtMoney(o.groupPrice,o.currency)),
+          h('h3',null,o.title),h('p',{class:'price'},o.groupPrice===null?(road?'Estimate not set up':'Fare not supplied'):fmtMoney(o.groupPrice,o.currency)),
           h('p',null,`${hrs(o.minutes)}${o.distanceKm!==null?` · ${Math.round(o.distanceKm)} km`:''} · ${data.trip.adults} traveller(s) · one way`),h('p',{class:'small'},o.priceBasis),
-          missing?h('p',{class:'notice warn'},o.mode==='car'?'Choose own or rental car, enter costs and tick the confirmation box.':o.currency!==data.trip.currency?'This fare uses another currency. Enter a checked group quote in your trip currency to compare.':'Route found, but the route provider did not return a fare. Open Check tickets and add the operator’s group quote.'):null,
-          o.mode==='car'&&valid&&o.distanceKm!==null?h('p',{class:'small'},`Fuel ${fmtMoney(o.distanceKm/100*numbers[0]*numbers[1],data.trip.currency)} + tolls/ferries ${fmtMoney(numbers[2],data.trip.currency)} + parking ${fmtMoney(numbers[3],data.trip.currency)} + rental ${fmtMoney(numbers[4],data.trip.currency)}. This is one vehicle, not a per-person price.`):null,
+          missing?h('p',{class:'notice warn'},road?'Confirm cost assumptions below. The rental estimate needs a dated hire charge.':o.currency!==data.trip.currency?'This fare uses another currency. Enter a checked group quote in your trip currency to compare.':'Route found, but the route provider did not return a fare. Open Check tickets and add the operator’s group quote.'):null,
+          road&&o.groupPrice!==null&&o.distanceKm!==null?h('p',{class:'small'},`Fuel ${fmtMoney(o.distanceKm/100*numbers[0]*numbers[1],data.trip.currency)} + tolls/ferries ${fmtMoney(numbers[2],data.trip.currency)} + parking ${fmtMoney(numbers[3],data.trip.currency)} + rental ${fmtMoney(o.mode==='rental'?numbers[4]:0,data.trip.currency)}. This is one vehicle, not a per-person price.`):null,
           h('details',{},h('summary',null,'Route details, including walks and changes'),h('ul',null,...o.details.map(s=>h('li',null,s)))),
-          h('div',{class:'actions'},extLink(o.link,o.mode==='flight'?'Check flight & book':'Directions / timetable'),
-            o.mode==='car'?extLink(rentalUrl,'Compare rental cars'):extLink(`https://www.google.com/search?${new URLSearchParams({q:`${o.mode==='mixed'?'train bus':o.mode} tickets ${chosen.from.name} to ${chosen.to.name} ${chosen.date} ${data.trip.adults} adults`})}`,'Check tickets')),
-          o.mode==='car'?h('button',{class:'secondary small',on:{click:()=>{carBox.open=true;carBox.scrollIntoView({behavior:'smooth',block:'center'});ownership.focus();}}},'Set up driving estimate'):quoteControl);
+          h('div',{class:'actions'},extLink(o.link,o.mode==='flight'?'Check flight fares':'Directions / timetable'),
+            road ? o.mode==='rental'?extLink(rentalUrl,'Compare rental cars'):null :extLink(`https://www.google.com/search?${new URLSearchParams({q:`${o.mode==='mixed'?'train bus':o.mode} tickets ${chosen.from.name} to ${chosen.to.name} ${chosen.date} ${data.trip.adults} adults`})}`,'Check tickets')),
+          road?h('button',{class:'secondary small',on:{click:()=>{carBox.open=true;carBox.scrollIntoView({behavior:'smooth',block:'center'});ownership.focus();}}},'Set up driving estimate'):quoteControl);
       };
       replace(out,h('div',{class:`notice ${ranking.incomplete?'warn':'info'}`},h('strong',null,ranking.incomplete?'Price comparison incomplete':priority.value==='fastest'?'Time comparison':'Cost and time comparison'),h('p',null,ranking.explanation)),
+        h('p',{class:'small muted'},'User-entered totals and vehicle estimates are labelled. An operator’s current checkout quote may differ.'),
         h('p',{class:'small muted'},`Retrieved ${new Date(result.retrievedAt).toLocaleString()}${result.cached?' · cached':''}. Departure requested at ${time.value} in ${chosen.from.timeZone}.`),
         h('div',{class:'offer-grid'},...options.sort((a,b)=>(a.id===ranking.recommendedId?-1:b.id===ranking.recommendedId?1:a.minutes-b.minutes)).map(card)),
         h('details',{},h('summary',null,'Search coverage and unavailable services'),h('ul',{class:'small'},...result.checks.map((check:any)=>h('li',null,`${check.mode}: ${check.status} — ${check.note}`)))));
@@ -75,11 +91,25 @@ export async function transportTab(c:{id:string;root:HTMLElement;alive:()=>boole
     const search=h('button',{class:'primary',on:{click:async()=>{
       if(busy)return;busy=true;search.disabled=true;leg.disabled=true;time.disabled=true;replace(out,loading('Comparing flights, rail, buses and driving…'));
       try{result=await post(`/api/trips/${c.id}/transport`,{legIndex:Number(leg.value),time:time.value});if(c.alive())render();}
-      catch(e){if(c.alive())replace(out,errorBox(e));}finally{busy=false;search.disabled=false;leg.disabled=false;time.disabled=false;}
+      catch(e){if(c.alive())replace(out,h('p',{class:'notice warn'},'Live route or fare lookup is unavailable. Use the dated operator searches or the planning ranges shown above where available.'),errorBox(e));}finally{busy=false;search.disabled=false;leg.disabled=false;time.disabled=false;}
     }}},'Compare all transport options');
-    const clear=()=>{result=null;quotes.clear();carEnabled.checked=false;carState();replace(out);};leg.addEventListener('change',clear);time.addEventListener('change',clear);
+    const planningRanges=()=>{
+      const chosen=data.legs[Number(leg.value)];
+      if (!isBrusselsPrague(chosen.from, chosen.to)) { replace(preview); return; }
+      const range = ([low,high]: number[]) => `${hrs(low)}–${hrs(high)}`;
+      const rental = chosen.label === 'Return' ? PRAGUE_ROAD.driveRange.map(minutes => minutes + PRAGUE_ROAD.returnsMinutes) : PRAGUE_ROAD.rentalRange;
+      const days = Math.round((Date.parse(data.trip.endDate) - Date.parse(data.trip.startDate)) / 86_400_000) + 1;
+      const fuel = [0.09, 0.16].map(rate => Math.round(PRAGUE_ROAD.distanceKm * 2 * rate / 5) * 5);
+      replace(preview,h('section',{class:'notice info'},h('strong',null,'Brussels–Prague planning estimates'),
+        h('p',null,'Use these one-way ranges while checking providers. The approximate 863 km road route includes time for breaks. Live prices depend on dated quotes.'),
+        h('ul',null,...[['Drive your car',range(PRAGUE_ROAD.driveRange)],['Rental car',range(rental)],['Daytime train','11h 20m–13h 30m'],['Coach','12h 50m–15h 30m'],['Flight with airport transfers','4h–5h 30m']].map(([label,value])=>h('li',null,`${label} · ${value}`))),
+        h('p',{class:'small'},`Round-trip vehicle cost estimates in EUR: €${fuel[0]}–€${fuel[1]} for fuel (6–8 L/100 km at €1.50–€2/L). For rental, add an illustrative €${days*40}–€${days*90} base hire for ${days} days. Check dated quotes, vignettes, parking, winter equipment and cross-border fees separately.`),
+        extLink(PRAGUE_ROAD.source,'Route reference'), ' · ', extLink('https://www.europeansleeper.com/timetable','Direct night-train dates')));
+    };
+    const clear=()=>{result=null;quotes.clear();carEnabled.checked=false;carState();replace(out);planningRanges();};leg.addEventListener('change',clear);time.addEventListener('change',clear);
     for(const input of [priority,timeValue,ownership,carEnabled,...inputs.map(x=>x.input)])input.addEventListener('change',render);
     carState();
+    planningRanges();
     replace(c.root,h('section',{class:'panel'},h('h2',null,'Every way to get there'),h('p',{class:'lede'},'Compare the journey time and the full cost for your group.'),h('a',{href:'/help'},'Full guide: how to plan, book and receive reminders'),
       h('details',{open:true},h('summary',null,'How to use transport comparison'),h('ol',{},
         h('li',null,'Choose a journey leg and departure time, then click Compare all transport options. Repeat for the return and any travel between destinations.'),
@@ -89,6 +119,6 @@ export async function transportTab(c:{id:string;root:HTMLElement;alive:()=>boole
         h('li',null,'Compare every one-way leg and all rental days. After deciding, save your travel preference in Smart trip briefing on the Itinerary tab, then regenerate the itinerary. Booking and payment take place on the operator site.'))),
       h('div',{class:'grid2'},field('Journey',leg),field('Departure time (origin local time)',time),field('Compare by',priority),field(`Value of travel time (${data.trip.currency} per group-hour)`,timeValue)),
       h('p',{class:'hint'},`Value of time is your planning preference, not an extra ticket charge. For example, ${data.trip.currency} 10 per hour adds 10 to the comparison score for every travel hour of the whole group.`),
-      carBox,h('div',{class:'actions'},search),h('p',{class:'small muted'},data.note),out));
+      preview,carBox,h('div',{class:'actions'},search),h('p',{class:'small muted'},data.note),out));
   }catch(e){if(c.alive())replace(c.root,errorBox(e));}
 }
