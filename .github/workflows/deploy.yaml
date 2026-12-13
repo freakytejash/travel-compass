@@ -1,17 +1,28 @@
-name: Deploy to Render
+# Render owns automatic deployments from main. This is an optional manual fallback.
+name: Manual Render deploy
 on:
-  push:
-    branches: [main]
   workflow_dispatch: {}
+permissions: {}
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Render deploy
+      - name: Check optional deploy hook
+        id: config
         env:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
-          HOOK="$(printf '%s' "$HOOK" | tr -d '[:space:]"')"
-          if [ -z "$HOOK" ]; then echo "::error::Secret RENDER_DEPLOY_HOOK is missing or empty (repo Settings → Secrets and variables → Actions)"; exit 1; fi
-          case "$HOOK" in https://api.render.com/deploy/*) ;; *) echo "::error::RENDER_DEPLOY_HOOK should start with https://api.render.com/deploy/"; exit 1;; esac
-          curl -fsS -X POST "$HOOK" > /dev/null && echo "Render deploy triggered"
+          if [ -z "$HOOK" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Manual deploy skipped: RENDER_DEPLOY_HOOK is not configured. Render handles automatic deployments from main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Trigger Render deploy
+        if: steps.config.outputs.configured == 'true'
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          case "$HOOK" in https://api.render.com/deploy/*) ;; *) echo "::error::Invalid Render deploy-hook format"; exit 1;; esac
+          curl --connect-timeout 10 --max-time 30 -fsS -X POST "$HOOK" > /dev/null
+          echo "Deploy requested. Verify its final status in Render." >> "$GITHUB_STEP_SUMMARY"
