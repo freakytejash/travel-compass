@@ -13,7 +13,7 @@ export function parseOfficialPragueEvents(html:string,start:string,end:string,no
     const types=Array.isArray(v['@type'])?v['@type']:[v['@type']];
     if(types.some((t:any)=>typeof t==='string'&&/(^|\/)Event$/.test(t))){
       const name=String(v.name??'').toLowerCase();
-      const match=known.find(k=>name.includes(k.id==='old-town'?'old town square':k.id==='wenceslas'?'wenceslas':'náměstí míru'));
+      const match=known.find(k=>name.includes(k.matchName));
       const first=String(v.startDate??'').slice(0,10),last=String(v.endDate??'').slice(0,10);
       if(match&&/^\d{4}-\d{2}-\d{2}$/.test(first)&&/^\d{4}-\d{2}-\d{2}$/.test(last)&&!Number.isNaN(Date.parse(first))&&!Number.isNaN(Date.parse(last))&&new Date(first).toISOString().slice(0,10)===first&&new Date(last).toISOString().slice(0,10)===last&&first<=last&&last>=start&&first<=end&&Date.parse(last)-Date.parse(first)<100*86400000){
         events.push({...match,first,last,hours:null});
