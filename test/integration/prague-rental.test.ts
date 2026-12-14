@@ -10,7 +10,7 @@ test('Brussels–Prague rental draft survives unavailable venue and transport fe
     ai: { ...mocks.ai, name: 'offline', configured: () => false },
   }));
   try {
-    h.clock.now = new Date('2026-12-10T09:00:00Z');
+    h.clock.now = new Date('2026-12-14T09:00:00Z');
     const c = await signUp(h, 'prague-test@example.com');
     await c.put('/api/profile', { diet:'vegetarian', timeZone:'Europe/Brussels', currency:'EUR' });
     const startDate = '2026-12-17', endDate = '2026-12-20';
