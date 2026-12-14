@@ -84,7 +84,10 @@ export const CURATED_CITIES: CuratedCity[] = [
       events: {
         title: 'Prague City Tourism · Christmas markets',
         sourceUrl: 'https://prague.eu/en/christmas-markets/',
-        checkedAt: '2026-12-10T00:00:00Z',
+        // Rechecked 2026-12-14 against Prague City Tourism's market list:
+        // Old Town Square and Wenceslas Square 28.11.2026-6.1.2027 (Wenceslas 10:00-22:00),
+        // Náměstí Míru 20.11.2026-24.12.2026, 10:00-20:00. Dates and hours unchanged.
+        checkedAt: '2026-12-14T00:00:00Z',
         items: [
           { id: 'old-town', name: 'Old Town Square Christmas Market', matchName: 'old town square', address: 'Staroměstské náměstí, Prague 1', lat: 50.0877, lng: 14.4211, first: '2026-11-28', last: '2027-01-06', hours: null },
           { id: 'wenceslas', name: 'Wenceslas Square Christmas Market', matchName: 'wenceslas', address: 'Václavské náměstí, Prague 1', lat: 50.0815, lng: 14.4256, first: '2026-11-28', last: '2027-01-06', hours: { open: 600, close: 1320 } },

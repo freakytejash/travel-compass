@@ -12,8 +12,8 @@ test('curated and legacy Prague sources never become live and expired events sto
   const source={url:'https://prague.eu/en/christmas-markets/',title:'Prague',provider:'official_event',retrievedAt:'2026-12-10T00:00:00Z'};
   assert(sourceFreshness(source,new Date('2026-12-13')).curated);
   assert.match(sourceFreshness(source,new Date('2026-12-18')).label,/recheck required/);
-  assert.equal(pragueMarketContext(PRAGUE,'2026-12-23','2026-12-25',new Date('2026-12-18'))?.events.length,0);
-  assert.equal(pragueMarketContext(PRAGUE,'2026-12-23','2026-12-25',new Date('2026-12-13'))?.events.length,3);
+  assert.equal(pragueMarketContext(PRAGUE,'2026-12-23','2026-12-25',new Date('2026-12-22'))?.events.length,0);
+  assert.equal(pragueMarketContext(PRAGUE,'2026-12-23','2026-12-25',new Date('2026-12-15'))?.events.length,3);
   assert(sourceFreshness({...source,retrievedAt:'invalid'},new Date()).expired);
 });
 test('official Prague refresh requires named structured Event dates overlapping exact travel dates',()=>{
