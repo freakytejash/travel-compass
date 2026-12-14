@@ -1,41 +1,20 @@
 import type { Place } from './types.ts';
+import { curatedCity, curatedRoute, isCuratedCity, CURATED_ROUTES } from './curatedGuides.ts';
 
-export const BRUSSELS: Place = {
-  name: 'Brussels', cityName: 'Brussels', kind: 'city', lat: 50.85, lng: 4.35,
-  countryCode: 'BE', timeZone: 'Europe/Brussels', airports: [{ iata: 'BRU', name: 'Brussels Airport', lat: 50.901, lng: 4.484, timeZone: 'Europe/Brussels' }], source: 'travel-compass-guide',
-};
-export const PRAGUE: Place = {
-  name: 'Prague', cityName: 'Prague', kind: 'city', lat: 50.08, lng: 14.44,
-  countryCode: 'CZ', timeZone: 'Europe/Prague', airports: [{ iata: 'PRG', name: 'Václav Havel Airport Prague', lat: 50.101, lng: 14.260, timeZone: 'Europe/Prague' }], source: 'travel-compass-guide',
-};
+// Thin compatibility layer. The data itself lives in curatedGuides.ts.
+export const BRUSSELS: Place = curatedCity('brussels').place;
+export const PRAGUE: Place = curatedCity('prague').place;
 
-function named(place: Place | null | undefined, names: string[], countryCode: string) {
-  return !!place && names.some(name => [place.cityName, place.name].some(value => value?.toLowerCase().trim() === name))
-    && (!place.countryCode || place.countryCode === countryCode);
-}
-
-export const isPrague = (place?: Place | null) => named(place, ['prague', 'praha'], 'CZ');
-export const isBrussels = (place?: Place | null) => named(place, ['brussels', 'bruxelles', 'brussel'], 'BE');
+export const isPrague = (place?: Place | null) => isCuratedCity('prague', place);
+export const isBrussels = (place?: Place | null) => isCuratedCity('brussels', place);
 export const isBrusselsPrague = (from?: Place | null, to?: Place | null) =>
-  isBrussels(from) && isPrague(to) || isPrague(from) && isBrussels(to);
+  curatedRoute(from, to) === PRAGUE_ROAD;
 
-export const PRAGUE_ROAD = {
-  distanceKm: 863,
-  driveMinutes: 600,
-  pickupMinutes: 45,
-  returnsMinutes: 30,
-  driveRange: [555, 645],
-  rentalRange: [585, 705],
-  source: 'https://www.rome2rio.com/s/Brussels/Prague',
-};
+export const PRAGUE_ROAD = CURATED_ROUTES.find(r => r.between.includes('brussels') && r.between.includes('prague'))!;
 
-export const BRUSSELS_PICKUPS = [
-  { id: 'midi', label: 'Brussels-Midi station', maps: 'Bruxelles-Midi, Place Victor Horta, Brussels', source: 'https://www.sixt.com/car-rental/belgium/brussels/' },
-  { id: 'airport', label: 'Brussels Airport (Zaventem)', maps: 'Brussels Airport Car Rental, Zaventem', source: 'https://www.brusselsairport.be/en/passenger/mobility/car-rental' },
-  { id: 'city', label: 'Brussels city centre', maps: 'Brussels, Belgium', source: 'https://www.sixt.com/car-rental/belgium/brussels/' },
-] as const;
+export const BRUSSELS_PICKUPS = curatedCity('brussels').pickups!;
 
-export type BrusselsPickup = typeof BRUSSELS_PICKUPS[number]['id'];
+export type BrusselsPickup = string;
 export function mapDirections(from: string, to: string, mode: 'driving' | 'transit') {
   return 'https://www.google.com/maps/dir/?' + new URLSearchParams({ api: '1', origin: from, destination: to, travelmode: mode });
 }

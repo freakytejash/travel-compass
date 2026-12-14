@@ -44,6 +44,11 @@ Runtime dependencies: **none**. Dev dependencies: `typescript`, `esbuild`, `@typ
 | `npm run check:integrations -- --serpapi` | Same, plus one real Google Flights search (uses 1 of the 250 free SerpApi searches) |
 | `npm run airports:download` | Download the OurAirports dataset into `DATA_DIR` (also happens automatically on first use; add `-- --refresh` to update) |
 | `npm run telegram:webhook` | Register the Telegram webhook at `${APP_URL}/api/webhooks/telegram` (needs public https; `-- --off` to go back to polling) |
+| `npm run check:beta` | Public beta checks against the deployed site: readiness, city dropdowns, free weather, named venues and that paid features are off. Uses no SerpApi searches and sends nothing |
+| `npm run start:beta-worker` | Run the reminder-only worker on your own computer (needs a private `.env.worker`, `chmod 600`; see `docs/BETA_TESTING.md`). Keeps a Mac awake while it runs |
+| `node --test test/unit/curated-guides.test.ts` | Unit tests for curated city guides and routes (`src/shared/curatedGuides.ts`) |
+| `git fetch origin && git switch -c <ai>/<task> origin/main` | Start a new task branch from the latest `main` (see `docs/COLLABORATION.md`) |
+| `git rebase origin/main` | Bring your task branch up to date before opening a pull request |
 | `docker compose up --build` | Run PostgreSQL + web + worker locally from `docker-compose.yml` |
 | `docker compose --profile local-ai up -d` | Also start a local Ollama server (free, private AI) |
 | `docker compose exec ollama ollama pull qwen2.5:7b` | Download a local model for Ollama |
@@ -91,6 +96,8 @@ Without provider credentials the app still runs: accounts, profiles, trips, auto
 - [docs/ADMIN_CHECKLIST.md](docs/ADMIN_CHECKLIST.md) — credentials, approvals and go-live steps (incl. WhatsApp templates)
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — deployment, security, backups, retention, monitoring, support
 - [docs/TESTING.md](docs/TESTING.md) — test coverage and results
+- [docs/COLLABORATION.md](docs/COLLABORATION.md) - how Claude and ChatGPT work on this repo without merge conflicts
+- [src/shared/curatedGuides.ts](src/shared/curatedGuides.ts) - hand-checked city guides, events, pickups and routes (add a city here, not in planner code)
 
 ## Layout
 
